@@ -1399,6 +1399,9 @@ UINT16 sharing_retry_count = 3;
 
 char comspec_path[MAX_PATH] = "C:\\COMMAND.COM";
 
+DWORD err_table_seg[4] = {0x0001, 0x0001, 0x0001, 0x0001};
+DWORD err_table_ofs[4] = {0x0000, 0x0000, 0x0000, 0x0000};
+
 void msdos_syscall(unsigned num);
 int msdos_init(int argc, char *argv[], char *envp[], int standard_env);
 void msdos_finish();
@@ -1635,7 +1638,7 @@ typedef struct bop_next_cmd_s {
 	WORD	NumDrives;
 	WORD	CmdLineSeg;
 	WORD	CmdLineOff;
-	WORD	Unknown0;
+	WORD	CmdLineLen;
 	WORD	ExitCode;
 	WORD	Unknown1;
 	DWORD	Unknown2;

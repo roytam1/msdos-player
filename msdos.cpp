@@ -45,7 +45,7 @@ void nolog(const char *format, ...)
 #ifdef ENABLE_DEBUG_LOG
 	#define EXPORT_DEBUG_TO_FILE
 	#define ENABLE_DEBUG_SYSCALL
-	#define ENABLE_DEBUG_UNIMPLEMENTED
+//	#define ENABLE_DEBUG_UNIMPLEMENTED
 	#define ENABLE_DEBUG_IOPORT
 	#define ENABLE_DEBUG_OPEN_FILE
 	
@@ -7160,7 +7160,7 @@ void msdos_generate_8dot3_name(const wchar_t *long_name, wchar_t *short_name, UI
 	if(last_dot == long_name) {
 		last_dot = NULL;
 	}
-	wchar_t prefix[8] = { 0 }, ext[8] = { 0 };
+	wchar_t prefix[8] = {0}, ext[8] = {0};
 	int p_bytes = msdos_extract_oem_part(long_name, last_dot, prefix, 2, uCodePage);
 	int p_len = (int)wcslen(prefix);
 	while(p_bytes < 2) {
@@ -9345,15 +9345,29 @@ void msdos_env_set(int env_seg, const char *name, const char *value)
 	}
 }
 
+const char *msdos_default_comspec()
+{
+	static char tmp[MAX_PATH] = {0};
+	
+	if(tmp[0] == '\0') {
+		if(true_major_version == 5 && true_minor_version == 50) {
+			my_strcpy_s(tmp, sizeof(tmp), "C:\\WINNT\\SYSTEM32\\COMMAND.COM");
+		} else {
+			my_strcpy_s(tmp, sizeof(tmp), "C:\\COMMAND.COM");
+		}
+	}
+	return(tmp);
+}
+
 const char *msdos_comspec_value(int env_seg)
 {
 	static char tmp[MAX_PATH];
 	const char *env = msdos_env_get(env_seg, "COMSPEC");
 	
-	if(env != NULL && _stricmp(env, "C:\\COMMAND.COM") != 0) {
+	if(env != NULL && _stricmp(env, msdos_default_comspec()) != 0) {
 		my_strcpy_s(tmp, sizeof(tmp), env);
 	} else {
-		my_strcpy_s(tmp, sizeof(tmp), "C:\\COMMAND.COM");
+		my_strcpy_s(tmp, sizeof(tmp), msdos_default_comspec());
 	}
 	return(tmp);
 }
@@ -9363,7 +9377,7 @@ const char *msdos_comspec_path(int env_seg)
 	static char tmp[MAX_PATH];
 	const char *env = msdos_env_get(env_seg, "COMSPEC");
 	
-	if(env != NULL && _stricmp(env, "C:\\COMMAND.COM") != 0) {
+	if(env != NULL && _stricmp(env, msdos_default_comspec()) != 0) {
 		my_strcpy_s(tmp, sizeof(tmp), env);
 	} else {
 		my_strcpy_s(tmp, sizeof(tmp), comspec_path);
@@ -9463,12 +9477,12 @@ const char *taiwanese_from_big5_to_ibm5550(const char *cp950_msg)
 	return cp938_msg;
 }
 
-const char *msdos_standard_error_message(UINT16 code)
+const char *msdos_standard_error_message(UINT16 code, bool allow_unknown = true)
 {
 	USHORT lang = get_message_lang();
 	
 	for(int i = 0; i < array_length(standard_error_table); i++) {
-		if(standard_error_table[i].code == code || standard_error_table[i].code == (UINT16)-1) {
+		if(standard_error_table[i].code == code || (allow_unknown && standard_error_table[i].code == (UINT16)-1)) {
 			const char *message = NULL;
 			if(lang == LANG_FRENCH) {
 				return (const char *)standard_error_table[i].message_french;
@@ -9510,12 +9524,12 @@ const char *msdos_standard_error_message(UINT16 code)
 	return NULL;
 }
 
-const char *msdos_critical_error_message(UINT16 code)
+const char *msdos_critical_error_message(UINT16 code, bool allow_unknown = true)
 {
 	USHORT lang = get_message_lang();
 	
 	for(int i = 0; i < array_length(critical_error_table); i++) {
-		if(critical_error_table[i].code == code || critical_error_table[i].code == (UINT16)-1) {
+		if(critical_error_table[i].code == code || (allow_unknown && critical_error_table[i].code == (UINT16)-1)) {
 			const char *message = NULL;
 			if(lang == LANG_FRENCH) {
 				return (const char *)critical_error_table[i].message_french;
@@ -9557,12 +9571,12 @@ const char *msdos_critical_error_message(UINT16 code)
 	return NULL;
 }
 
-const char *msdos_param_error_message(UINT16 code)
+const char *msdos_param_error_message(UINT16 code, bool allow_unknown = true)
 {
 	USHORT lang = get_message_lang();
 	
 	for(int i = 0; i < array_length(param_error_table); i++) {
-		if(param_error_table[i].code == code || param_error_table[i].code == (UINT16)-1) {
+		if(param_error_table[i].code == code || (allow_unknown && param_error_table[i].code == (UINT16)-1)) {
 			const char *message = NULL;
 			if(lang == LANG_FRENCH) {
 				return (const char *)param_error_table[i].message_french;
@@ -10535,125 +10549,8 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		return(-1);
 	}
 	memset(file_buffer, 0, sizeof(file_buffer));
-	int length = _read(fd, file_buffer, sizeof(file_buffer));
+	_read(fd, file_buffer, sizeof(file_buffer));
 	_close(fd);
-	
-	// check COMMAND.COM version
-	if(first_process && !dos_version_specified && _stricmp(msdos_file_name(path), "COMMAND.COM") == 0) {
-		const char *buffer_end = (const char *)&file_buffer[length];
-		for(int p = 0; p < length; p++) {
-			const BYTE version_kana[] = {
-				0xCA,0xDE,0xB0,0xBC,0xDE,0xAE,0xDD,0x20
-			};
-			char *s = (char *)&file_buffer[p];
-			bool found = false;
-			if(strncmp(s, "Microsoft(R) Windows 95", 23) == 0) {
-				dos_major_version = true_major_version = 7;
-				dos_minor_version = true_minor_version = 0;
-				break;
-			} else if(strncmp(s, "Microsoft(R) Windows 98", 23) == 0) {
-				dos_major_version = true_major_version = 7;
-				dos_minor_version = true_minor_version = 10;
-				break;
-			} else if(strncmp(s, "Microsoft(R) Windows Millennium", 31) == 0) {
-				dos_major_version = true_major_version = 8;
-				dos_minor_version = true_minor_version = 0;
-				break;
-			} else if(strncmp(s, "Microsoft(R) Windows DOS", 24) == 0) {
-				// Windows 2000
-				dos_major_version = true_major_version = 5;
-				dos_minor_version = 0;
-				true_minor_version = 50;
-				break;
-			} else if(strncmp(s, "MS-DOS", 6) == 0) {
-				s += 6;
-				if(strncmp(s, "(R)", 3) == 0) {
-					s += 3;
-				}
-				if(strncmp(s, " ROM", 4) == 0) {
-					s += 4;
-				}
-				if((*s++) == ' ') {
-					if(*s == ' ') s++;
-					if(strncmp(s, "Ver", 3) == 0 || strncmp(s, "ver", 3) == 0) {
-						while(s < buffer_end && (*s++) != ' ');
-						found = true;
-					} else if(memcmp(s, version_kana, sizeof(version_kana)) == 0) {
-						s += sizeof(version_kana);
-						found = true;
-					}
-					if(found && strncmp(s, "6.21", 4) == 0) {
-						// MS-DOS Version 6.21
-						dos_major_version = true_major_version = 6;
-						dos_minor_version = true_minor_version = 20;
-						break;
-					}
-				}
-			} else if(strncmp(s, "IBM Personal Computer DOS\r\nVer", 30) == 0) {
-				s += 30;
-				while(s < buffer_end && (*s++) != ' ');
-				if(strncmp(s, "3.22", 4) == 0) {
-					// IBM JX PC-DOS Version 3.22
-					dos_major_version = true_major_version = 3;
-					dos_minor_version = true_minor_version = 20;
-					break;
-				}
-				if(*s == 'H' || *s == 'J' || *s == 'K' || *s == 'P' || *s == 'T') s++;
-				found = true;
-			} else if(strncmp(s, "IBM DOS Ver", 11) == 0) {
-				s += 11;
-				while(s < buffer_end && (*s++) != ' ');
-				if(*s == 'H' || *s == 'J' || *s == 'K' || *s == 'P' || *s == 'T') s++;
-				found = true;
-			} else if(strncmp(s, "PC DOS Ver", 10) == 0) {
-				s += 10;
-				while(s < buffer_end && (*s++) != ' ');
-				if(*s == 'H' || *s == 'J' || *s == 'K' || *s == 'P' || *s == 'T') s++;
-				if(strncmp(s, "6.10", 4) == 0) {
-					// PC-DOS Version 6.10
-					dos_major_version = true_major_version = 6;
-					dos_minor_version = true_minor_version = 0;
-					break;
-				}
-				found = true;
-			} else if(strncmp(s, "Japanese DOS Version ", 21) == 0) {
-				s += 21;
-				if(strncmp(s, "2.22", 4) == 0) {
-					// IBM JX PC-DOS Version 2.22
-					dos_major_version = true_major_version = 2;
-					dos_minor_version = true_minor_version = 1;
-					break;
-				}
-				if(*s == 'J' || *s == 'K') s++;
-				found = true;
-			} else if(strncmp(s, "Kanji DOS Version ", 18) == 0) {
-				s += 18;
-				if(*s == 'J' || *s == 'K') s++;
-				found = true;
-			}
-			if(found && *s >= '1' && *s <= '9') {
-				dos_major_version = (*s++) - '0';
-				dos_minor_version = 0;
-				if(*s++ == '.') {
-					if(*s >= '0' && *s <= '9') {
-						dos_minor_version = ((*s++) - '0') * 10;
-						if(*s >= '0' && *s <= '9') {
-							dos_minor_version += *s - '0';
-						}
-					}
-				}
-				// 4.01 -> 4.00
-				if(dos_major_version == 4 && dos_minor_version == 1) {
-					dos_minor_version = 0;
-				}
-				true_major_version = dos_major_version;
-				true_minor_version = dos_minor_version;
-				break;
-			}
-		}
-		parent_psp->dos_major_version = dos_major_version;
-		parent_psp->dos_minor_version = dos_minor_version;
-	}
 	
 	// check if this is Win32 program
 	if(!first_process && al == 0) {
@@ -11206,7 +11103,7 @@ void finish_service_loop()
 	} else {
 		// CPU must not be suspended so that timer interrupt can be fired
 //		InputSleep(10);
-		Sleep(10);
+		Sleep(0);
 	}
 }
 
@@ -16102,15 +15999,9 @@ inline void msdos_int_21h_29h()
 		if(buffer[ofs] >= 'a' && buffer[ofs] <= 'z') {
 			drv = buffer[ofs] - 'a' + 1;
 			ofs += 2;
-			if(buffer[ofs] == '\\' || buffer[ofs] == '/') {
-				ofs++;
-			}
 		} else if(buffer[ofs] >= 'A' && buffer[ofs] <= 'Z') {
 			drv = buffer[ofs] - 'A' + 1;
 			ofs += 2;
-			if(buffer[ofs] == '\\' || buffer[ofs] == '/') {
-				ofs++;
-			}
 		}
 	}
 	for(int i = 0, is_lead_byte = 0; i < MAX_PATH; i++) {
@@ -20368,7 +20259,6 @@ inline void msdos_int_2fh_06h()
 	case 0x00:
 		// ASSIGN is not installed
 //		CPU_AL = 0x00;
-		CPU_SET_C_FLAG(0);
 		break;
 	case 0x01:
 		// this call is available from within MIRROR.COM even if ASSIGN is not installed
@@ -20377,8 +20267,6 @@ inline void msdos_int_2fh_06h()
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
 		break;
 	}
 }
@@ -20398,31 +20286,28 @@ inline void msdos_int_2fh_10h()
 	}
 }
 
+#ifdef SUPPORT_MSCDEX
 inline void msdos_int_2fh_11h()
 {
 	switch(CPU_AL) {
 	case 0x00:
 		if(CPU_READ_STACK() == 0xdada) {
-#ifdef SUPPORT_MSCDEX
 			// MSCDEX is installed
 			CPU_AL = 0xff;
 			CPU_WRITE_STACK(0xadad);
-#else
-			// MSCDEX is not installed
-//			CPU_AL = 0x00;
-#endif
 		} else {
 			// Network Redirector is not installed
 //			CPU_AL = 0x00;
 		}
 		break;
 	default:
-//		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x49; //  network software not installed
+		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
+		CPU_AX = 0x01;
 		CPU_SET_C_FLAG(1);
 		break;
 	}
 }
+#endif
 
 inline void msdos_int_2fh_12h()
 {
@@ -20573,11 +20458,16 @@ inline void msdos_int_2fh_12h()
 	case 0x17: // DOS 3.0+ internal - Get Current Directory Structure For Drive
 		{
 			UINT16 drive = CPU_READ_STACK();
-			if(msdos_is_valid_drive(drive)) {
-				msdos_cds_update(drive);
+			if(drive < 26) {
+				if(msdos_is_valid_drive(drive)) {
+					msdos_cds_update(drive);
+				}
+				CPU_SI = 88 * drive;
+				CPU_LOAD_SREG(CPU_DS_INDEX, CDS_TOP >> 4);
+				CPU_SET_C_FLAG(0);
+			} else {
+				CPU_SET_C_FLAG(1);
 			}
-			CPU_SI = 88 * drive;
-			CPU_LOAD_SREG(CPU_DS_INDEX, CDS_TOP >> 4);
 		}
 		break;
 	case 0x18: // DOS 3.0+ internal - Get Caller's Registers
@@ -20626,7 +20516,7 @@ inline void msdos_int_2fh_12h()
 			if(msdos_is_valid_drive(drive)) {
 				msdos_cds_update(drive);
 			}
-			CPU_SI = 88 * drive;
+			CPU_DI = 88 * drive;
 			CPU_LOAD_SREG(CPU_ES_INDEX, CDS_TOP >> 4);
 		}
 		break;
@@ -20645,7 +20535,10 @@ inline void msdos_int_2fh_12h()
 		}
 		break;
 	case 0x21:// DOS 3.0+ internal - Canonicalize File Name
-		msdos_int_21h_60h(0);
+		{
+			const char *path = msdos_short_full_path((char *)(mem + CPU_DS_BASE + CPU_SI));
+			strcpy((char *)(mem + CPU_ES_BASE + CPU_DI), path);
+		}
 		break;
 	case 0x22: // DOS 3.0+ internal - Set Extended Error Info
 		{
@@ -20735,12 +20628,22 @@ inline void msdos_int_2fh_12h()
 		break;
 	case 0x2e: // DOS 4.0+ internal - Get/Set Error Table Addresses
 		if(CPU_DL == 0x00 || CPU_DL == 0x02 || CPU_DL == 0x04 || CPU_DL == 0x06) {
-			// DOS 5+ always returns 0001h
-			CPU_LOAD_SREG(CPU_ES_INDEX, 0x0001);
-			// DOS 5+ returns offset of error table within COMMAND.COM
-			CPU_DI = 0x0000;
+			if(true_major_version == 4) {
+				CPU_LOAD_SREG(CPU_ES_INDEX, err_table_seg[CPU_DL >> 1]);
+				CPU_DI = err_table_ofs[CPU_DL >> 1];
+			} else if(true_major_version >= 5) {
+				// DOS 5+ always returns 0001h
+				CPU_LOAD_SREG(CPU_ES_INDEX, 0x0001);
+				// DOS 5+ returns offset of error table within COMMAND.COM
+				CPU_DI = 0x0000;
+			}
 		} else if(CPU_DL == 0x01 || CPU_DL == 0x03 || CPU_DL == 0x05 || CPU_DL == 0x07) {
-			// DOS 5+ COMMAND.COM does not allow setting any of the addresses
+			if(true_major_version == 4) {
+				err_table_seg[CPU_DL >> 1] = CPU_ES;
+				err_table_ofs[CPU_DL >> 1] = CPU_DI;
+			} else if(true_major_version >= 5) {
+				// DOS 5+ COMMAND.COM does not allow setting any of the addresses
+			}
 		} else if(CPU_DL == 0x08) {
 			// dummy parameter error message read routine is at DUMMY_TOP + DUMMY_READ_ERR_MSG
 			CPU_LOAD_SREG(CPU_ES_INDEX, DUMMY_TOP >> 4);
@@ -20802,11 +20705,9 @@ inline void msdos_int_2fh_14h()
 		CPU_AL = 0x00;
 		active_code_page = CPU_BX;
 		msdos_nls_tables_update();
-		CPU_SET_C_FLAG(0);
 		break;
 	case 0x02:
 		CPU_AL = get_extended_country_info(CPU_BP);
-		CPU_SET_C_FLAG(0);
 		break;
 	case 0x04:
 		for(int i = 0;; i++) {
@@ -20819,7 +20720,6 @@ inline void msdos_int_2fh_14h()
 			}
 		}
 		CPU_AL = 0x00;
-		CPU_SET_C_FLAG(0);
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
@@ -20877,8 +20777,12 @@ inline void msdos_int_2fh_15h()
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
+		if(CPU_BX == 0x0000) {
+#ifdef SUPPORT_MSCDEX
+			CPU_AX = 0x01;
+			CPU_SET_C_FLAG(1);
+#endif
+		}
 		break;
 	}
 }
@@ -21003,8 +20907,6 @@ inline void msdos_int_2fh_16h()
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
 		break;
 	}
 }
@@ -21121,34 +21023,8 @@ inline void msdos_int_2fh_17h()
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
-		break;
-	}
-}
-
-inline void msdos_int_2fh_19h()
-{
-	switch(CPU_AL) {
-	case 0x00:
-		// SHELLB.COM is not installed
-//		CPU_AL = 0x00;
-		break;
-	case 0x01:
-	case 0x02:
-	case 0x03:
-	case 0x04:
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
-		break;
-	case 0x80:
-		// IBM ROM-DOS v4.0 is not installed
-//		CPU_AL = 0x00;
-		break;
-	default:
-		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
+		CPU_AX = 0x0000;
+//		CPU_SET_C_FLAG(1);
 		break;
 	}
 }
@@ -21160,9 +21036,6 @@ inline void msdos_int_2fh_1ah()
 		if(ansi_sys) {
 			// ANSI.SYS is installed
 			CPU_AL = 0xff;
-		} else {
-			CPU_AX = 0x01;
-			CPU_SET_C_FLAG(1);
 		}
 		break;
 	case 0x01:
@@ -21262,8 +21135,6 @@ inline void msdos_int_2fh_40h()
 		break;
 	case 0x10:
 		// OS/2 v2.0+ - Installation Check
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
@@ -21310,28 +21181,13 @@ inline void msdos_int_2fh_43h()
 	}
 }
 
-inline void msdos_int_2fh_46h()
-{
-	switch(CPU_AL) {
-	case 0x80:
-		// Windows v3.0 is not installed
-//		CPU_AL = 0x00;
-		break;
-	default:
-		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
-		break;
-	}
-}
-
 #if 0
 inline void msdos_int_2fh_48h()
 {
 	switch(CPU_AL) {
 	case 0x00:
-		// DOSKEY is not installed
-//		CPU_AL = 0x00;
+		// DOSKEY is installed
+		CPU_AL = 0xaa02;
 		break;
 	case 0x10:
 		msdos_int_21h_0ah();
@@ -21544,8 +21400,6 @@ inline void msdos_int_2fh_4ah()
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
 		break;
 	}
 }
@@ -21576,20 +21430,6 @@ inline void msdos_int_2fh_4bh()
 	}
 }
 
-inline void msdos_int_2fh_4dh()
-{
-	switch(CPU_AL) {
-	case 0x00:
-		// KKCFUNC is not installed ???
-		break;
-	default:
-//		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01; // invalid function
-		CPU_SET_C_FLAG(1);
-		break;
-	}
-}
-
 inline void msdos_int_2fh_4fh()
 {
 	switch(CPU_AL) {
@@ -21615,31 +21455,13 @@ inline void msdos_int_2fh_55h()
 {
 	switch(CPU_AL) {
 	case 0x00:
+#if 0
 		// COMMAND.COM interface is installed
-		CPU_AL = 0xff;
+		CPU_AX = 0x0000;
+#endif
 		break;
 	case 0x01:
 //		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		break;
-	default:
-		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
-		break;
-	}
-}
-
-inline void msdos_int_2fh_56h()
-{
-	switch(CPU_AL) {
-	case 0x00:
-		// INTERLNK is not installed
-		break;
-	case 0x01:
-		// this call is available from within SCANDISK even if INTERLNK is not installed
-//		if(msdos_is_remote_drive(CPU_BH)) {
-//			CPU_AL = 0x00;
-//		}
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
@@ -21676,9 +21498,11 @@ inline void msdos_int_2fh_adh()
 		active_code_page = CPU_BX;
 		msdos_nls_tables_update();
 		CPU_AX = 0x01;
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x02:
 		CPU_BX = active_code_page;
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x03:
 		// FIXME
@@ -21687,6 +21511,7 @@ inline void msdos_int_2fh_adh()
 		*(UINT16 *)(mem + CPU_ES_BASE + CPU_DI + 4) = 1;
 		*(UINT16 *)(mem + CPU_ES_BASE + CPU_DI + 6) = active_code_page;
 		*(UINT16 *)(mem + CPU_ES_BASE + CPU_DI + 8) = active_code_page;
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x80:
 		// KEYB.COM is not installed
@@ -21779,8 +21604,6 @@ inline void msdos_int_2fh_b7h()
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-		CPU_AX = 0x01;
-		CPU_SET_C_FLAG(1);
 		break;
 	}
 }
@@ -21794,7 +21617,6 @@ inline void msdos_int_2fh_b8h()
 		break;
 	case 0x09: // NETWORK - Get Version
 		CPU_AX = 0x0101; // version 1.1
-		CPU_SET_C_FLAG(0);
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
@@ -24591,6 +24413,10 @@ void msdos_syscall(unsigned num)
 					break;
 				}
 				break;
+			case 0xc8: // Windows XP COMMAND.COM calls this
+				CPU_AX = 0x01;
+				CPU_SET_C_FLAG(1);
+				break;
 			case 0xdb: msdos_int_21h_dbh(); break;
 			case 0xdc: msdos_int_21h_dch(); break;
 			default:
@@ -24672,63 +24498,34 @@ void msdos_syscall(unsigned num)
 		case 0x05: msdos_int_2fh_05h(); break;
 		case 0x06: msdos_int_2fh_06h(); break;
 		case 0x10: msdos_int_2fh_10h(); break;
+#ifdef SUPPORT_MSCDEX
 		case 0x11: msdos_int_2fh_11h(); break;
+#endif
 		case 0x12: msdos_int_2fh_12h(); break;
 		case 0x13: msdos_int_2fh_13h(); break;
 		case 0x14: msdos_int_2fh_14h(); break;
 		case 0x15: msdos_int_2fh_15h(); break;
 		case 0x16: msdos_int_2fh_16h(); break;
 		case 0x17: msdos_int_2fh_17h(); break;
-		case 0x19: msdos_int_2fh_19h(); break;
+//		case 0x19: msdos_int_2fh_19h(); break; // SHELLB.COM is not installed
 		case 0x1a: msdos_int_2fh_1ah(); break;
 		case 0x40: msdos_int_2fh_40h(); break;
 		case 0x43: msdos_int_2fh_43h(); break;
-		case 0x46: msdos_int_2fh_46h(); break;
-//		case 0x48: msdos_int_2fh_48h(); break;
+//		case 0x46: msdos_int_2fh_46h(); break; // Windows v3.0 is not installed
+//		case 0x48: msdos_int_2fh_48h(); break; // DOSKEY is not installed
 		case 0x4a: msdos_int_2fh_4ah(); break;
 		case 0x4b: msdos_int_2fh_4bh(); break;
-		case 0x4d: msdos_int_2fh_4dh(); break;
+//		case 0x4d: msdos_int_2fh_4dh(); break; // KKCFUNC is not installed
 		case 0x4f: msdos_int_2fh_4fh(); break;
 		case 0x55: msdos_int_2fh_55h(); break;
-		case 0x56: msdos_int_2fh_56h(); break;
+//		case 0x56: msdos_int_2fh_56h(); break; // INTERLNK is not installed
 		case 0x74: msdos_int_2fh_74h(); break;
 		case 0xad: msdos_int_2fh_adh(); break;
 		case 0xae: msdos_int_2fh_aeh(); break;
 		case 0xb7: msdos_int_2fh_b7h(); break;
 		case 0xb8: msdos_int_2fh_b8h(); break;
 		default:
-			switch(CPU_AL) {
-			case 0x00:
-				// This is not installed
-//				CPU_AL = 0x00;
-				break;
-			case 0x01:
-				// Quarterdeck RPCI - QEMM/QRAM - PCL-838.EXE is not installed
-				if(CPU_AH == 0xd2 && CPU_BX == 0x5145 && CPU_CX == 0x4d4d && CPU_DX == 0x3432) {
-					break;
-				}
-				// Banyan VINES v4+ is not installed
-				if(CPU_AH == 0xd7 && CPU_BX == 0x0000) {
-					break;
-				}
-				// Quarterdeck QDPMI.SYS v1.0 is not installed
-				if(CPU_AH == 0xde && CPU_BX == 0x4450 && CPU_CX == 0x4d49 && CPU_DX == 0x8f4f) {
-					break;
-				}
-			default:
-				// NORTON UTILITIES 5.0+
-				if(CPU_AH == 0xfe && CPU_DI == 0x4e55) {
-					break;
-				}
-				// Borland C++ DPMILOAD.EXE is not installed
-				if((CPU_AX == 0xfb42 && CPU_BX == 0x0014) || (CPU_AX == 0xfb43 && CPU_BX == 0x0100)) {
-					break;
-				}
-				unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
-				CPU_AX = 0x01; // invalid function
-				CPU_SET_C_FLAG(1);
-				break;
-			}
+			unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
 			break;
 		}
 		break;
@@ -25386,7 +25183,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	
 	env_size = standard_env ? 2048 : 8192;
 	
-	if(argc > 1 && (_stricmp(argv[0], "COMMAND.COM") == 0 || _stricmp(argv[0], "COMMAND") == 0)) {
+	if(argc > 1 && (_stricmp(msdos_file_name(argv[0]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv[0]), "COMMAND") == 0)) {
 		for(int i = 1; i < argc; i++) {
 			if(_strnicmp(argv[i], "/E:", 3) == 0) {
 				env_size = ((atoi(&argv[i][3]) + 15) >> 4) << 4;
@@ -25427,6 +25224,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	if((path = msdos_search_command_com(argv[0], env_path)) != NULL) {
 		if((short_path = msdos_short_path(path)) != NULL && short_path[0] != '\0') {
 			my_strcpy_s(comspec_path, sizeof(comspec_path), short_path);
+			my_strcpy_s(env_temp, sizeof(env_temp), comspec_path);
 		}
 	}
 	if(GetEnvironmentVariableW(L"MSDOS_COMSPEC", wc_path, ENV_SIZE) != 0 && _waccess(wc_path, 0) == 0)  {
@@ -25434,6 +25232,135 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 			my_strcpy_s(comspec_path, sizeof(comspec_path), short_path);
 		}
 	}
+	if(_stricmp(msdos_file_name(argv[0]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv[0]), "COMMAND") == 0) {
+		if(env_temp[0]) {
+			my_strcpy_s(comspec_path, sizeof(comspec_path), env_temp);
+		}
+		if(!dos_version_specified && my_access(comspec_path, 0) == 0) {
+			int fd = my_open(path, _O_RDONLY | _O_BINARY);
+			if(fd != -1) {
+				_lseek(fd, 0, SEEK_END);
+				int length = _tell(fd);
+				char *buffer = (char *)malloc(length);
+				_lseek(fd, 0, SEEK_SET);
+				_read(fd, buffer, length);
+				_close(fd);
+				const char *buffer_end = buffer + length;
+				for(int p = 0; p < length; p++) {
+					const BYTE version_kana[] = {
+						0xCA,0xDE,0xB0,0xBC,0xDE,0xAE,0xDD,0x20
+					};
+					char *s = buffer + p;
+					bool found = false;
+					if(strncmp(s, "Microsoft(R) Windows 95", 23) == 0) {
+						dos_major_version = true_major_version = 7;
+						dos_minor_version = true_minor_version = 0;
+						break;
+					} else if(strncmp(s, "Microsoft(R) Windows 98", 23) == 0) {
+						dos_major_version = true_major_version = 7;
+						dos_minor_version = true_minor_version = 10;
+						break;
+					} else if(strncmp(s, "Microsoft(R) Windows Millennium", 31) == 0) {
+						dos_major_version = true_major_version = 8;
+						dos_minor_version = true_minor_version = 0;
+						break;
+					} else if(strncmp(s, "Microsoft(R) Windows DOS", 24) == 0) {
+						// Windows 2000
+						dos_major_version = true_major_version = 5;
+						dos_minor_version = 0;
+						true_minor_version = 50;
+						break;
+					} else if(strncmp(s, "MS-DOS", 6) == 0) {
+						s += 6;
+						if(strncmp(s, "(R)", 3) == 0) {
+							s += 3;
+						}
+						if(strncmp(s, " ROM", 4) == 0) {
+							s += 4;
+						}
+						if((*s++) == ' ') {
+							if(*s == ' ') s++;
+							if(strncmp(s, "Ver", 3) == 0 || strncmp(s, "ver", 3) == 0) {
+								while(s < buffer_end && (*s++) != ' ');
+								found = true;
+							} else if(memcmp(s, version_kana, sizeof(version_kana)) == 0) {
+								s += sizeof(version_kana);
+								found = true;
+							}
+							if(found && strncmp(s, "6.21", 4) == 0) {
+								// MS-DOS Version 6.21
+								dos_major_version = true_major_version = 6;
+								dos_minor_version = true_minor_version = 20;
+								break;
+							}
+						}
+					} else if(strncmp(s, "IBM Personal Computer DOS\r\nVer", 30) == 0) {
+						s += 30;
+						while(s < buffer_end && (*s++) != ' ');
+						if(strncmp(s, "3.22", 4) == 0) {
+							// IBM JX PC-DOS Version 3.22
+							dos_major_version = true_major_version = 3;
+							dos_minor_version = true_minor_version = 20;
+							break;
+						}
+						if(*s == 'H' || *s == 'J' || *s == 'K' || *s == 'P' || *s == 'T') s++;
+						found = true;
+					} else if(strncmp(s, "IBM DOS Ver", 11) == 0) {
+						s += 11;
+						while(s < buffer_end && (*s++) != ' ');
+						if(*s == 'H' || *s == 'J' || *s == 'K' || *s == 'P' || *s == 'T') s++;
+						found = true;
+					} else if(strncmp(s, "PC DOS Ver", 10) == 0) {
+						s += 10;
+						while(s < buffer_end && (*s++) != ' ');
+						if(*s == 'H' || *s == 'J' || *s == 'K' || *s == 'P' || *s == 'T') s++;
+						if(strncmp(s, "6.10", 4) == 0) {
+							// PC-DOS Version 6.10
+							dos_major_version = true_major_version = 6;
+							dos_minor_version = true_minor_version = 0;
+							break;
+						}
+						found = true;
+					} else if(strncmp(s, "Japanese DOS Version ", 21) == 0) {
+						s += 21;
+						if(strncmp(s, "2.22", 4) == 0) {
+							// IBM JX PC-DOS Version 2.22
+							dos_major_version = true_major_version = 2;
+							dos_minor_version = true_minor_version = 1;
+							break;
+						}
+						if(*s == 'J' || *s == 'K') s++;
+						found = true;
+					} else if(strncmp(s, "Kanji DOS Version ", 18) == 0) {
+						s += 18;
+						if(*s == 'J' || *s == 'K') s++;
+						found = true;
+					}
+					if(found && *s >= '1' && *s <= '9') {
+						dos_major_version = (*s++) - '0';
+						dos_minor_version = 0;
+						if(*s++ == '.') {
+							if(*s >= '0' && *s <= '9') {
+								dos_minor_version = ((*s++) - '0') * 10;
+								if(*s >= '0' && *s <= '9') {
+									dos_minor_version += *s - '0';
+								}
+							}
+						}
+						// 4.01 -> 4.00
+						if(dos_major_version == 4 && dos_minor_version == 1) {
+							dos_minor_version = 0;
+						}
+						true_major_version = dos_major_version;
+						true_minor_version = dos_minor_version;
+						break;
+					}
+				}
+				free(buffer);
+			}
+		}
+	}
+	env_temp[0] = '\0';
 	
 	if(GetTempPathW(ENV_SIZE, wc_path) != 0) {
 		my_strcpy_s(env_temp, sizeof(env_temp), msdos_short_path(wc_path));
@@ -25483,7 +25410,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 				}
 				append_added = 1;
 			} else if(strcmp(name, "COMSPEC") == 0) {
-				sprintf((char *)(mem + (env_seg << 4) + ofs), "COMSPEC=C:\\COMMAND.COM");
+				sprintf((char *)(mem + (env_seg << 4) + ofs), "COMSPEC=%s", msdos_default_comspec());
 				comspec_added = 1;
 			} else if(strcmp(name, "LASTDRIVE") == 0) {
 				char *env = getenv("MSDOS_LASTDRIVE");
@@ -25562,7 +25489,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 		SET_ENV("APPEND", env_append);
 	}
 	if(!comspec_added) {
-		SET_ENV("COMSPEC", "C:\\COMMAND.COM");
+		SET_ENV("COMSPEC", msdos_default_comspec());
 	}
 	if(!lastdrive_added) {
 		SET_ENV("LASTDRIVE", "Z");
@@ -25641,6 +25568,74 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	}
 	msdos_mcb_create(seg++, 'M', PSP_SYSTEM, env_size >> 4);
 	seg += (env_size >> 4);
+	
+	if(true_major_version == 4) {
+		// standard / critical error messages
+		file_buffer[0] = 0xff;
+		file_buffer[1] = 4;
+		file_buffer[2] = 0;
+		file_buffer[3] = 0;
+		for(UINT16 code = 0; code < 192; code++) {
+			const char *message = msdos_standard_error_message(code, false);
+			if(message) {
+				file_buffer[3] += 1;
+			}
+		}
+		ofs = 4 + 4 * file_buffer[3];
+		file_buffer[3] = 0;
+		for(UINT16 code = 0; code < 192; code++) {
+			const char *message = msdos_standard_error_message(code, false);
+			if(message) {
+				*(UINT16 *)(file_buffer + 4 + 4 * file_buffer[3] + 0) = code;
+				*(UINT16 *)(file_buffer + 4 + 4 * file_buffer[3] + 2) = ofs;
+				file_buffer[3] += 1;
+				*(UINT8  *)(file_buffer + ofs) = (UINT8)strlen(message);
+				strcpy((char *)(file_buffer + ofs + 1), message);
+				ofs += (int)(1 + strlen(message));
+			}
+		}
+		memset(file_buffer + ofs, 0, 16);
+		ofs = (ofs + 15) & ~15;
+		
+		msdos_mcb_create(seg++, 'M', PSP_SYSTEM, ofs >> 4);
+		memcpy(mem + (seg << 4), file_buffer, ofs);
+		err_table_seg[0] = err_table_seg[2] = seg;
+		err_table_ofs[0] = err_table_ofs[2] = 0;
+		seg += (ofs >> 4);
+		
+		// param error messages
+		file_buffer[0] = 0xff;
+		file_buffer[1] = 4;
+		file_buffer[2] = 0;
+		file_buffer[3] = 0;
+		for(UINT16 code = 0; code < 16; code++) {
+			const char *message = msdos_param_error_message(code, false);
+			if(message) {
+				file_buffer[3] += 1;
+			}
+		}
+		ofs = 4 + 4 * file_buffer[3];
+		file_buffer[3] = 0;
+		for(UINT16 code = 0; code < 16; code++) {
+			const char *message = msdos_param_error_message(code, false);
+			if(message) {
+				*(UINT16 *)(file_buffer + 4 + 4 * file_buffer[3] + 0) = code;
+				*(UINT16 *)(file_buffer + 4 + 4 * file_buffer[3] + 2) = ofs;
+				file_buffer[3] += 1;
+				*(UINT8  *)(file_buffer + ofs) = (UINT8)strlen(message);
+				strcpy((char *)(file_buffer + ofs + 1), message);
+				ofs += (int)(1 + strlen(message));
+			}
+		}
+		memset(file_buffer + ofs, 0, 16);
+		ofs = (ofs + 15) & ~15;
+		
+		msdos_mcb_create(seg++, 'M', PSP_SYSTEM, ofs >> 4);
+		memcpy(mem + (seg << 4), file_buffer, ofs);
+		err_table_seg[1] = seg;
+		err_table_ofs[1] = 0;
+		seg += (ofs >> 4);
+	}
 	
 	// PSP
 	msdos_mcb_create(seg++, 'M', PSP_SYSTEM, PSP_SIZE >> 4);
@@ -29041,6 +29036,688 @@ void bop_req(UINT8 *opcode)
 	}
 }
 
+static char line_input[MAX_PATH];
+
+DWORD WINAPI msdos_line_input_thread(LPVOID)
+{
+	int ofs = CPU_DS_BASE_in_service + CPU_DX_in_service;
+	int p = 0;
+	
+	while(1) {
+		int chr = msdos_getch(0x21, 0x0a);
+		
+		if(ctrl_break_pressed || ctrl_c_pressed) {
+			p = 0;
+			// output ^C
+			msdos_putch(0x5e, 0x21, 0x0a);
+			msdos_putch(0x43, 0x21, 0x0a);
+			msdos_putch(0x0d, 0x21, 0x0a);
+			msdos_putch(0x0a, 0x21, 0x0a);
+			break;
+		} else if(chr == 0x00) {
+			// skip 2nd byte
+			while((chr = msdos_getch(0x21, 0x0a)) == 0x00) {
+			}
+		} else if(chr == 0x08) {
+			// back space
+			if(p > 0) {
+				p--;
+				if(msdos_ctrl_code_check(line_input[p], 0x21, 0x0a)) {
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+				} else if(p > 0 && msdos_kanji_2nd_byte_check((UINT8 *)line_input, p)) {
+					p--;
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+				} else {
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+				}
+			}
+		} else if(chr == 0x0d) {
+			// carriage return
+			break;
+		} else if(chr == 0x1b) {
+			// escape
+			while(p > 0) {
+				p--;
+				if(msdos_ctrl_code_check(line_input[p], 0x21, 0x0a)) {
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+				} else {
+					msdos_putch(0x08, 0x21, 0x0a);
+					msdos_putch(0x20, 0x21, 0x0a);
+					msdos_putch(0x08, 0x21, 0x0a);
+				}
+			}
+		} else if(p < sizeof(line_input) - 1) {
+			line_input[p++] = chr;
+			msdos_putch(chr, 0x21, 0x0a);
+		}
+	}
+	line_input[p] = '\0';
+	msdos_putch(0x0d, 0x21, 0x0a);
+	msdos_putch(0x0a, 0x21, 0x0a);
+	
+	if(ctrl_break_pressed) {
+		ctrl_break_detected = true;
+	}
+	if(ctrl_c_pressed) {
+		ctrl_c_detected = true;
+	}
+	service_exit = true;
+	return(0);
+}
+
+inline void msdos_line_input()
+{
+	if(use_service_thread && !in_service && !in_service_29h &&
+	   *(UINT16 *)(mem + 4 * 0x29 + 0) == (IRET_SIZE + 5 * 0x29) &&
+	   *(UINT16 *)(mem + 4 * 0x29 + 2) == (IRET_TOP >> 4)) {
+		// msdos_putch() will be used in this service
+		// if int 29h is hooked, run this service in main thread to call int 29h
+		start_service_loop(msdos_line_input_thread);
+	} else {
+		prepare_service_loop();
+		msdos_line_input_thread(NULL);
+		cleanup_service_loop();
+		REQUEST_HARDWRE_UPDATE();
+	}
+}
+
+void cmd_req_1()
+{
+	bop_next_cmd_t *DataStruct = (bop_next_cmd_t *)(mem + CPU_DS_BASE + CPU_DX);
+	char *CmdLine = (char *)(mem + (DataStruct->CmdLineSeg << 4) + DataStruct->CmdLineOff);
+	char *AppName = (char *)(mem + (DataStruct->AppNameSeg << 4) + DataStruct->AppNameOff);
+	
+	process_t *process = msdos_process_info_get(current_psp);
+	psp_t *psp = (psp_t *)(mem + (current_psp << 4));
+	mcb_t *mcb_psp = (mcb_t *)(mem + ((current_psp - 1) << 4));
+	mcb_t *mcb_env = (mcb_t *)(mem + ((psp->env_seg - 1) << 4));
+	
+	if(DataStruct->EnvBlockSeg == 0) {
+		DataStruct->EnvBlockSeg = psp->env_seg;
+		DataStruct->EnvBlockLen = mcb_env->paragraphs * 16;
+	}
+	DataStruct->CurDrive = _getdrive() - 1;
+	DataStruct->NumDrives = 0;
+	for(int i = 0; i < 26; i++) {
+		if(msdos_is_valid_drive(i)) {
+			DataStruct->NumDrives++;
+		}
+	}
+	for(int i = 0; i < 3; i++) {
+		if(psp->file_table[i] == 0xff) {
+			psp->file_table[i] = i;
+		}
+	}
+	DataStruct->ExitCode = 0;
+	DataStruct->Unknown1 = 0;
+	DataStruct->CodePage = active_code_page;
+	
+	bool is_command_com = false;
+	
+	if(process != NULL) {
+		if(_stricmp(msdos_file_name(process->module_path), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(process->module_path), "COMMAND") == 0) {
+			is_command_com = true;
+		}
+		if(is_command_com) {
+			if(strlen(msdos_default_comspec()) < DataStruct->AppNameLen) {
+				strcpy(AppName, msdos_default_comspec());
+			} else {
+				strcpy(AppName, "COMMAND.COM");
+			}
+		} else {
+			if(strlen(process->module_dir) + 1 + strlen(process->module_path) < DataStruct->AppNameLen) {
+				sprintf(AppName, "%s\\%s", process->module_dir, process->module_path);
+			} else {
+				strcpy(AppName, process->module_path);
+			}
+		}
+	} else {
+		strcpy(AppName, mcb_psp->prog_name);
+	}
+	DataStruct->AppNameLen = (WORD)strlen(AppName) + 1;
+	
+	static BOOL first = TRUE;
+	static BOOL single = FALSE;
+	
+	if(first) {
+		first = FALSE;
+		if(!is_command_com || psp->buffer[0] > 0) {
+			single = TRUE;
+			if(psp->buffer[0] > 0) {
+				int len = psp->buffer[0];
+				memcpy(CmdLine, psp->buffer + 1, len);
+				if(CmdLine[len - 1] != '\n') {
+					CmdLine[len++] = '\r';
+					CmdLine[len++] = '\n';
+				}
+				CmdLine[len] = '\0';
+			} else {
+				strcpy(CmdLine, "\r\n");
+			}
+			DataStruct->CmdLineLen = (WORD)strlen(CmdLine);
+			CPU_SET_C_FLAG(0);
+			return;
+		}
+		// show prologue
+		for(int p = 0, ofs = (current_psp << 4) + PSP_SIZE; p < 0x10000; p++, ofs++) {
+			if(strncmp((const char *)(mem + ofs), "Microsoft(R) Windows DOS", 24) == 0) {
+				for(const char* pp = (const char *)(mem + ofs); *pp != '\0'; pp++) {
+					msdos_putch(*pp, 0x21, 0x0a);
+				}
+				break;
+			}
+		}
+	} else if(single) {
+		if(is_command_com) {
+			msdos_stat |= REQ_EXIT;
+		}
+		CPU_SET_C_FLAG(1);
+		return;
+	}
+	
+	static int bat_fd = -1;
+	static FILE* bat_fp = NULL;
+	static bool bat_echo = true;
+	static char bat_args[10][MAX_PATH];
+	
+	msdos_stdio_reopen();
+	
+	while(true) {
+		line_input[0] = '\0';
+		if(bat_fp != NULL) {
+			// batch file must be interpreted in this BOP
+			bool suppress = false;
+			if(fgets(line_input, sizeof(line_input) - 2, bat_fp) == NULL) {
+				msdos_file_handler_close(bat_fd);
+				fclose(bat_fp);
+				bat_fd = -1;
+				bat_fp = NULL;
+				bat_echo = true;
+				continue;
+			}
+			if(line_input[0] != '\0') {
+				int idx = (int)strlen(line_input);
+				while(idx > 0 && (line_input[idx - 1] == '\r' || line_input[idx - 1] == '\n')) {
+					line_input[--idx] = '\0';
+				}
+				char* ptr = line_input;
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				if(*ptr == '@') {
+					suppress = true;
+					ptr++;
+					while(*ptr == ' ' || *ptr == '\t') {
+						ptr++;
+					}
+				}
+				if(*ptr == '\0' || *ptr == ':') {
+					continue;
+				}
+				// extract %0-%9
+				char exp[MAX_PATH] = {0};
+				int exp_idx = 0;
+				for(idx = 0; ptr[idx] != '\0' && exp_idx < MAX_PATH - 1; idx++) {
+					if(ptr[idx] == '%' && ptr[idx + 1] >= '0' && ptr[idx + 1] <= '9') {
+						const char* args = bat_args[ptr[++idx] - '0'];
+						for(int arg_idx = 0; args[arg_idx] != '\0' && exp_idx < MAX_PATH - 1; arg_idx++) {
+							exp[exp_idx++] = args[arg_idx];
+						}
+					} else {
+						exp[exp_idx++] = ptr[idx];
+					}
+				}
+				exp[exp_idx] = '\0';
+				my_strcpy_s(line_input, sizeof(line_input), exp);
+			}
+			if(_stricmp(line_input, "ECHO OFF") == 0) {
+				bat_echo = false;
+				continue;
+			} else if(_stricmp(line_input, "ECHO ON") == 0) {
+				bat_echo = true;
+				continue;
+			} else if(_strnicmp(line_input, "REM", 3) == 0 && (line_input[3] == '\0' || line_input[3] == ' ' || line_input[3] == '\t')) {
+				continue;
+			}
+			
+			// evaluate IF command:
+			// IF [NOT] ERRORLEVEL n command
+			// IF [NOT] EXIST file command
+			if(_strnicmp(line_input, "IF", 2) == 0 && (line_input[2] == ' ' || line_input[2] == '\t')) {
+				char *ptr = line_input + 2;
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				bool is_not = false;
+				if(_strnicmp(ptr, "NOT", 3) == 0 && (ptr[3] == ' ' || ptr[3] == '\t')) {
+					is_not = true;
+					ptr += 3;
+					while(*ptr == ' ' || *ptr == '\t') {
+						ptr++;
+					}
+				}
+				bool cond = false;
+				if(_strnicmp(ptr, "ERRORLEVEL", 10) == 0 && (ptr[10] == ' ' || ptr[10] == '\t')) {
+					ptr += 10;
+					while(*ptr == ' ' || *ptr == '\t') {
+						ptr++;
+					}
+					int level = atoi(ptr);
+					while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t') {
+						ptr++;
+					}
+					cond = (retval >= level);
+				} else if(_strnicmp(ptr, "EXIST", 5) == 0 && (ptr[5] == ' ' || ptr[5] == '\t')) {
+					ptr += 5;
+					while(*ptr == ' ' || *ptr == '\t') {
+						ptr++;
+					}
+					char path[MAX_PATH] = {0};
+					int idx = 0;
+					while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t' && idx < MAX_PATH - 1) {
+						path[idx++] = *ptr++;
+					}
+					cond = (my_access(msdos_short_path(path), 0) == 0);
+				}
+				if(is_not) {
+					cond = !cond;
+				}
+				if(!cond) {
+					continue;
+				}
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				memmove(line_input, ptr, strlen(ptr) + 1);
+			}
+			
+			// evaluate GOTO <label>
+			if(_strnicmp(line_input, "GOTO", 4) == 0 && (line_input[4] == ' ' || line_input[4] == '\t')) {
+				char *ptr = line_input + 4;
+				while(*ptr == ' ' || *ptr == '\t' || *ptr == ':') {
+					ptr++;
+				}
+				char label[128] = {0};
+				char *label_ptr = label;
+				while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t' && (label_ptr - label) < 127) {
+					*label_ptr++ = *ptr++;
+					*label_ptr = '\0';
+				}
+				rewind(bat_fp);
+				char line[MAX_PATH];
+				bool found_label = false;
+				while(fgets(line, sizeof(line), bat_fp) != NULL) {
+					int idx = (int)strlen(line);
+					while(idx > 0 && (line[idx - 1] == '\r' || line[idx - 1] == '\n' || line[idx - 1] == ' ' || line[idx - 1] == '\t')) {
+						line[--idx] = '\0';
+					}
+					char *line_ptr = line;
+					while(*line_ptr == ' ' || *line_ptr == '\t') {
+						line_ptr++;
+					}
+					if(*line_ptr == ':' && _stricmp(line_ptr + 1, label) == 0) {
+						found_label = true;
+						break;
+					}
+				}
+				if(!found_label) {
+					msdos_file_handler_close(bat_fd);
+					fclose(bat_fp);
+					bat_fd = -1;
+					bat_fp = NULL;
+					bat_echo = true;
+				}
+				continue;
+			}
+			if(bat_echo && !suppress) {
+				char path[MAX_PATH], prompt[MAX_PATH];
+				if(_getcwd(path, sizeof(path)) != NULL) {
+					my_snprintf(prompt, sizeof(prompt), "\r\n%s>%s\r\n", path, line_input);
+				} else {
+					my_snprintf(prompt, sizeof(prompt), "\r\n%c:\\>%s\r\n", 'A' + DataStruct->CurDrive, line_input);
+				}
+				for(const char* ptr = prompt; *ptr != '\0'; ptr++) {
+					msdos_putch(*ptr, 0x21, 0x0a);
+				}
+			}
+		} else {
+			char path[MAX_PATH], prompt[MAX_PATH];
+			if(_getcwd(path, sizeof(path)) != NULL) {
+				my_snprintf(prompt, sizeof(prompt), "\r\n%s>", path);
+			} else {
+				my_snprintf(prompt, sizeof(prompt), "\r\n%c:\\>", 'A' + DataStruct->CurDrive);
+			}
+			for(const char* ptr = prompt; *ptr != '\0'; ptr++) {
+				msdos_putch(*ptr, 0x21, 0x0a);
+			}
+			msdos_line_input();
+		}
+		char *cmd = line_input;
+		while(*cmd == ' ' || *cmd == '\t') {
+			cmd++;
+		}
+		int cmd_len = (int)strlen(cmd);
+		while(cmd_len > 0 && (cmd[cmd_len - 1] == ' ' || cmd[cmd_len - 1] == '\t')) {
+			cmd[--cmd_len] = '\0';
+		}
+		if(cmd_len == 0) {
+			continue;
+		}
+		
+		// check EXIT command
+		if(_stricmp(cmd, "EXIT") == 0) {
+			if(bat_fp != NULL) {
+				msdos_file_handler_close(bat_fd);
+				fclose(bat_fp);
+				bat_fd = -1;
+				bat_fp = NULL;
+				bat_echo = true;
+			}
+			msdos_stat |= REQ_EXIT;
+			CPU_SET_C_FLAG(1);
+			return;
+		}
+		
+		// get command name and args
+		char prog[MAX_PATH] = {0};
+		char *args = "";
+		int prog_len = 0;
+		while(prog_len < MAX_PATH - 1 && cmd[prog_len] != '\0' && cmd[prog_len] != ' ' && cmd[prog_len] != '\t' && cmd[prog_len] != '/' && cmd[prog_len] != '<' && cmd[prog_len] != '>' && cmd[prog_len] != '|') {
+			prog[prog_len] = cmd[prog_len];
+			prog[++prog_len] = '\0';
+		}
+		if(cmd[prog_len] != '\0') {
+			args = cmd + prog_len;
+			while(*args == ' ' || *args == '\t') {
+				args++;
+			}
+		}
+		
+		// check if this is internal command
+		bool is_drive_change = (prog_len == 2 && prog[1] == ':' && args[0] == '\0');
+		bool is_internal = is_drive_change || (cmd[0] == '/');
+		
+		if(!is_internal) {
+			static const char *cmds = ";CD;CHDIR;COPY;DEL;ERASE;DIR;MD;MKDIR;RD;RMDIR;REN;RENAME;TYPE;VERIFY;BREAK;CHCP;CLS;CTTY;DATE;EXIT;LFNFOR;LH;LOADHIGH;LOCK;UNLOCK;PATH;PROMPT;SET;TIME;TRUENAME;VER;VOL;CALL;ECHO;FOR;GOTO;IF;PAUSE;REM;";
+			char tmp[MAX_PATH];
+			my_snprintf(tmp, sizeof(tmp), ";%s;", prog);
+			is_internal = (my_strcasestr(cmds, tmp) != NULL);
+		}
+		if(!is_internal && prog_len > 0) {
+			// search and execute bat/com/exe file
+			char path[MAX_PATH] = {0};
+			if(msdos_search_command_file(prog, psp->env_seg, path, false)) {
+				if(check_file_extension(path, ".BAT")) {
+					if(bat_fp != NULL) {
+						msdos_file_handler_close(bat_fd);
+						fclose(bat_fp);
+						bat_fd = -1;
+						bat_fp = NULL;
+					}
+					if((bat_fd = msdos_open(msdos_short_path(path), _O_RDONLY, 0x00)) != -1) {
+						bat_fp = _fdopen(bat_fd, "r");
+					}
+					bat_echo = true;
+					memset(bat_args, 0, sizeof(bat_args));
+					my_strcpy_s(bat_args[0], sizeof(bat_args[0]), prog);
+					char args_copy[256];
+					my_strcpy_s(args_copy, sizeof(args_copy), args);
+					char* tok = my_strtok(args_copy, " \t");
+					for(int a = 1; a <= 9 && tok != NULL; a++) {
+						my_strcpy_s(bat_args[a], sizeof(bat_args[a]), tok);
+						tok = my_strtok(NULL, " \t");
+					}
+					continue;
+				} else {
+					// check pipe
+					char pipe_stdin_path[MAX_PATH] = {0};
+					char pipe_stdout_path[MAX_PATH] = {0};
+					char pipe_stderr_path[MAX_PATH] = {0};
+					char argv[2][MAX_PATH];
+					int argc = 0;
+					char tmp[MAX_PATH], *token;
+					
+					if(args[0] != '\0' && (my_strchr(args, '>') != NULL || my_strchr(args, '<') != NULL || my_strchr(args, '|') != NULL)) {
+						#define GET_FILE_PATH() { \
+							if(token[0] != '>' && token[0] != '<') { \
+								token++; \
+							} \
+							token++; \
+							while(*token == ' ') { \
+								token++; \
+							} \
+							char *ptr = token; \
+							while(*ptr != ' ' && *ptr != '\r' && *ptr != '\0') { \
+								ptr++; \
+							} \
+							*ptr = '\0'; \
+						}
+						
+						my_strcpy_s(tmp, sizeof(tmp), args);
+						
+						if((token = my_strstr(args, "0<")) != NULL || (token = my_strstr(args, "<")) != NULL) {
+							GET_FILE_PATH();
+							my_strcpy_s(pipe_stdin_path, sizeof(pipe_stdin_path), token);
+							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
+						}
+						if((token = my_strstr(args, "1>")) != NULL || (token = my_strstr(args, ">")) != NULL) {
+							GET_FILE_PATH();
+							my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), token);
+							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
+						}
+						if((token = my_strstr(args, "2>")) != NULL) {
+							GET_FILE_PATH();
+							my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), token);
+							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
+						}
+						#undef GET_FILE_PATH
+						
+						if((token = my_strstr(args, "0<")) != NULL) {
+							*token = '\0';
+						}
+						if((token = my_strstr(args, "1>")) != NULL) {
+							*token = '\0';
+						}
+						if((token = my_strstr(args, "2>")) != NULL) {
+							*token = '\0';
+						}
+						if((token = my_strstr(args, "<")) != NULL) {
+							*token = '\0';
+						}
+						if((token = my_strstr(args, ">")) != NULL) {
+							*token = '\0';
+						}
+						if((token = my_strstr(args, "|")) != NULL) {
+							*token = '\0';
+						}
+						while(*args == ' ' || *args == '\t') {
+							args++;
+						}
+						int args_len = (int)strlen(args);
+						while(args_len > 0 && (args[args_len - 1] == ' ' || args[args_len - 1] == '\t')) {
+							args[--args_len] = '\0';
+						}
+					}
+					
+					// start
+					param_block_t *param = (param_block_t *)(mem + WORK_TOP);
+					param->env_seg = DataStruct->EnvBlockSeg;
+					param->cmd_line.w.l = 56;
+					param->cmd_line.w.h = (WORK_TOP >> 4);
+					param->fcb1.w.l = 24;
+					param->fcb1.w.h = (WORK_TOP >> 4);
+					param->fcb2.w.l = 40;
+					param->fcb2.w.h = (WORK_TOP >> 4);
+					
+					if(args[0] != '\0') {
+						my_strcpy_s(tmp, sizeof(tmp), args);
+						token = my_strtok(tmp, " ");
+						for(; token && argc < 2;) {
+							if(strlen(token) != 0) {
+								my_strcpy_s(argv[argc++], sizeof(argv[0]), token);
+							}
+							token = my_strtok(NULL, " ");
+						}
+						my_snprintf(tmp, sizeof(tmp), " %s", args);
+					} else {
+						tmp[0] = '\0';
+					}
+					for(int i = 0, tmp_ofs = 24; i < 2; i++, tmp_ofs += 16) {
+						fcb_t *fcb = (fcb_t *)(mem + WORK_TOP + tmp_ofs);
+						if(i < argc) {
+							msdos_init_fcb_in_psp(fcb, argv[i]);
+						} else {
+							msdos_init_fcb_in_psp(fcb, NULL);
+						}
+					}
+					cmd_line_t *cmd_line = (cmd_line_t *)(mem + WORK_TOP + 56);
+					cmd_line->len = (UINT8)strlen(tmp);
+					my_strcpy_s(cmd_line->cmd, sizeof(cmd_line->cmd), tmp);
+					cmd_line->cmd[cmd_line->len] = 0x0d;
+					
+					try {
+						if(msdos_process_exec(msdos_short_path(path), param, 0)) {
+							CPU_AX = 0x0002;
+							CPU_SET_C_FLAG(1);
+						} else {
+							CPU_AX = 0x0000;
+							CPU_SET_C_FLAG(0);
+						}
+					} catch(...) {
+						CPU_AX = 0x0002;
+						CPU_SET_C_FLAG(1);
+					}
+					
+					// open pipe
+					if(!CPU_C_FLAG) {
+						psp = (psp_t *)(mem + (current_psp << 4));
+						int fd = -1;
+						int sio_port = 0;
+						int lpt_port = 0;
+						
+						if(pipe_stdin_path[0] != '\0') {
+							if(msdos_is_device_path(pipe_stdin_path)) {
+								fd = msdos_open_device(pipe_stdin_path, _O_RDONLY | _O_BINARY, &sio_port, &lpt_port);
+							} else {
+								fd = my_open(pipe_stdin_path, _O_RDONLY | _O_BINARY);
+							}
+							if(fd != -1) {
+								msdos_file_handler_open(fd, pipe_stdin_path, _isatty(fd), 0, msdos_device_info(pipe_stdin_path), current_psp, sio_port, lpt_port);
+								psp->file_table[0] = fd;
+								msdos_psp_set_file_table(fd, fd, current_psp);
+							}
+						}
+						if(pipe_stdout_path[0] != '\0') {
+							if(my_access(pipe_stdout_path, 0) == 0) {
+								MySetFileAttributesA(pipe_stdout_path, FILE_ATTRIBUTE_NORMAL);
+								MyDeleteFileA(pipe_stdout_path);
+							}
+							if(msdos_is_device_path(pipe_stdout_path)) {
+								fd = msdos_open_device(pipe_stdout_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+							} else {
+								fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+							}
+							if(fd != -1) {
+								msdos_file_handler_open(fd, pipe_stdout_path, _isatty(fd), 1, msdos_device_info(pipe_stdout_path), current_psp, sio_port, lpt_port);
+								psp->file_table[1] = fd;
+								msdos_psp_set_file_table(fd, fd, current_psp);
+							}
+						}
+						if(pipe_stderr_path[0] != '\0') {
+							if(my_access(pipe_stderr_path, 0) == 0) {
+								MySetFileAttributesA(pipe_stderr_path, FILE_ATTRIBUTE_NORMAL);
+								MyDeleteFileA(pipe_stderr_path);
+							}
+							if(msdos_is_device_path(pipe_stderr_path)) {
+								fd = msdos_open_device(pipe_stderr_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+							} else {
+								fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+							}
+							if(fd != -1) {
+								msdos_file_handler_open(fd, pipe_stderr_path, _isatty(fd), 1, msdos_device_info(pipe_stderr_path), current_psp, sio_port, lpt_port);
+								psp->file_table[2] = fd;
+								msdos_psp_set_file_table(fd, fd, current_psp);
+							}
+						}
+					}
+					return;
+				}
+			}
+			// show error message
+			USHORT lang = get_message_lang();
+			const char *msg = NULL;
+			if(lang == LANG_FRENCH) {
+				msg = (const char*)bad_command_french;
+			} else if(lang == LANG_GERMAN) {
+				msg = (const char*)bad_command_german;
+			} else if(lang == LANG_ITALIAN) {
+				msg = (const char*)bad_command_italian;
+			} else if(lang == LANG_DUTCH) {
+				msg = (const char*)bad_command_dutch;
+			} else if(lang == LANG_DANISH) {
+				msg = (const char*)bad_command_danish;
+			} else if(lang == LANG_SWEDISH) {
+				msg = (const char*)bad_command_swedish;
+			} else if(lang == LANG_FINNISH) {
+				msg = (const char*)bad_command_finnish;
+			} else if(lang == LANG_RUSSIAN) {
+				msg = (const char*)bad_command_russian;
+			} else if(lang == LANG_SPANISH) {
+				msg = (const char*)bad_command_spanish;
+			} else if(lang == LANG_PORTUGUESE) {
+				msg = (const char*)bad_command_portuguese;
+			} else if(lang == LANG_BRAZILIAN) {
+				msg = (const char*)bad_command_brazilian;
+			} else if(lang == LANG_JAPANESE) {
+				msg = (const char*)bad_command_japanese;
+			} else if(lang == LANG_KOREAN) {
+				msg = (const char*)bad_command_korean;
+			} else if(lang == LANG_CHINESE) {
+				msg = (const char*)bad_command_chinese;
+			} else if(lang == LANG_TAIWANESE) {
+				msg = (const char*)bad_command_taiwanese;
+			} else if(lang == LANG_TAIWANESE_IBM5550) {
+				msg =  taiwanese_from_big5_to_ibm5550((const char*)bad_command_taiwanese);
+			} else {
+				msg = "Bad Command or file name";
+			}
+			for(const char* ptr = msg; *ptr != '\0'; ptr++) {
+				msdos_putch(*ptr, 0x21, 0x0a);
+			}
+			msdos_putch(0x0d, 0x21, 0x0a);
+			msdos_putch(0x0a, 0x21, 0x0a);
+			continue;
+		}
+		
+		// internal command will be executed by command.com
+		if(cmd[0] == '/' && (cmd[1] == 'c' || cmd[1] == 'C' || cmd[1] == 'k' || cmd[1] == 'K')) {
+			my_snprintf(CmdLine, 256, "%s\r\n", cmd);
+		} else {
+			my_snprintf(CmdLine, 256, "/C %s\r\n", cmd);
+		}
+		DataStruct->CmdLineLen = (WORD)strlen(CmdLine);
+		CPU_SET_C_FLAG(0);
+		return;
+	}
+}
+
 void cmd_req(char func)
 {
 	switch(func) {
@@ -29048,108 +29725,49 @@ void cmd_req(char func)
 		msdos_stat |= REQ_EXIT;
 		break;
 	case 0x01: // Get New App to Start
+		cmd_req_1();
+		break;
+	case 0x06: // Init Console / Standard Handles
 		{
-#if 0
-			static BOOL First = TRUE;
-			if(!First) {
-				CPU_SET_C_FLAG(1);
-//				CPU_AX = 0x8000; // Windows 2000 command.com check if AX=8000h
-				break;
-			}
-			First = FALSE;
-#endif
-			bop_next_cmd_t *DataStruct = (bop_next_cmd_t *)(mem + CPU_DS_BASE + CPU_DX);
-			char *CmdLine = (char *)(mem + (DataStruct->CmdLineSeg << 4) + DataStruct->CmdLineOff);
-			char *AppName = (char *)(mem + (DataStruct->AppNameSeg << 4) + DataStruct->AppNameOff);
-
-			process_t *process = msdos_process_info_get(current_psp);
 			psp_t *psp = (psp_t *)(mem + (current_psp << 4));
-			mcb_t *mcb_psp = (mcb_t *)(mem + ((current_psp - 1) << 4));
-			mcb_t *mcb_env = (mcb_t *)(mem + ((psp->env_seg - 1) << 4));
-
-			if(DataStruct->EnvBlockSeg == 0) {
-				DataStruct->EnvBlockSeg = psp->env_seg;
-				DataStruct->EnvBlockLen = mcb_env->paragraphs * 16;
-			}
-			DataStruct->CurDrive = _getdrive() - 1;
-			DataStruct->NumDrives = 0;
-			for(int i = 0; i < 26; i++) {
-				if(msdos_is_valid_drive(i)) {
-					DataStruct->NumDrives++;
+			for(int i = 0; i < 3; i++) {
+				if(psp->file_table[i] == 0xff) {
+					psp->file_table[i] = i;
 				}
 			}
-			if(process != NULL && strlen(process->module_dir) + 1 + strlen(process->module_path) < DataStruct->AppNameLen) {
-				sprintf(AppName, "%s\\%s", process->module_dir, process->module_path);
-			} else {
-				strcpy(AppName, mcb_psp->prog_name);
-			}
-//			DataStruct->AppNameLen = (WORD)strlen(AppName);
-			memcpy(CmdLine, psp->buffer, psp->buffer[0] + 1);
-			DataStruct->ExitCode = 0;
-			DataStruct->Unknown1 = 0; // Windows 2000 command.com calls BOP 54h 06h if this value is 1/2/4/7
-			DataStruct->CodePage = active_code_page;
-			CPU_SET_C_FLAG(0);
 		}
-		break;
-	case 0x06: // Unknown
-		// Windows 2000 command.com calls this service
 		break;
 	case 0x07: // Check Binary Format
 		{
-			typedef BOOL (WINAPI *GetBinaryTypeAFunction)(LPCSTR, LPDWORD);
-			static GetBinaryTypeAFunction lpfnGetBinaryTypeA = NULL;
-			static bool initialized = false;
-			
-			if(!initialized) {
-				HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
-				if(hLibrary) {
-					lpfnGetBinaryTypeA = reinterpret_cast<GetBinaryTypeAFunction>(::GetProcAddress(hLibrary, "GetBinaryTypeA"));
-				}
-				initialized = true;
-			}
-			if(lpfnGetBinaryTypeA) {
-				DWORD dwBinaryType;
-				if(!lpfnGetBinaryTypeA((const char *)(mem + CPU_DS_BASE + CPU_DX), &dwBinaryType)) {
-					CPU_AX = GetLastError();
-					CPU_SET_C_FLAG(1);
-				} else if(dwBinaryType != SCS_DOS_BINARY) {
-					CPU_AX = 0x00c1; // bad exec format
-					CPU_SET_C_FLAG(1);
-				} else {
-					CPU_SET_C_FLAG(0);
-				}
-			} else {
-				// Windows NT 3.1 fallback
-				const char *path = (const char *)(mem + CPU_DS_BASE + CPU_DX);
-				if(my_access(path, 0) != 0) {
-					CPU_AX = ERROR_FILE_NOT_FOUND;
-					CPU_SET_C_FLAG(1);
-				} else if(check_file_extension(path, ".COM")) {
-					CPU_SET_C_FLAG(0);
-				} else if(check_file_extension(path, ".EXE")) {
-					bool is_dos = false;
-					FILE *fp = my_fopen(path, "rb");
-					if(fp != NULL) {
-						UINT8 hdr[0x40] = {0};
-						size_t n = fread(hdr, 1, sizeof(hdr), fp);
-						fclose(fp);
-						if(n >= 2 && *(UINT16 *)(hdr + 0x00) == IMAGE_DOS_SIGNATURE) {
-							UINT32 e_lfanew = (n >= 0x40) ? *(UINT32 *)(hdr + 0x3c) : 0;
-							if(e_lfanew == 0 || e_lfanew >= 0x400) {
-								is_dos = true;
-							}
+			const char *path = (const char *)(mem + CPU_DS_BASE + CPU_DX);
+			if(my_access(path, 0) != 0) {
+				CPU_AX = ERROR_FILE_NOT_FOUND;
+				CPU_SET_C_FLAG(1);
+			} else if(check_file_extension(path, ".COM")) {
+				CPU_SET_C_FLAG(0);
+			} else if(check_file_extension(path, ".EXE")) {
+				bool is_dos = false;
+				FILE *fp = my_fopen(path, "rb");
+				if(fp != NULL) {
+					UINT8 hdr[0x40] = {0};
+					size_t n = fread(hdr, 1, sizeof(hdr), fp);
+					fclose(fp);
+					if(n >= 2 && *(UINT16 *)(hdr + 0x00) == IMAGE_DOS_SIGNATURE) {
+						UINT32 e_lfanew = (n >= 0x40) ? *(UINT32 *)(hdr + 0x3c) : 0;
+						if(e_lfanew == 0 || e_lfanew >= 0x400) {
+							is_dos = true;
 						}
 					}
-					if(is_dos) {
-						CPU_SET_C_FLAG(0);
-					} else {
-						CPU_AX = 0x00c1; // bad exec format
-						CPU_SET_C_FLAG(1);
-					}
+				}
+				if(is_dos) {
+					CPU_SET_C_FLAG(0);
 				} else {
 					CPU_AX = 0x00c1; // bad exec format
 					CPU_SET_C_FLAG(1);
 				}
+			} else {
+				CPU_AX = 0x00c1; // bad exec format
+				CPU_SET_C_FLAG(1);
 			}
 		}
 		break;
