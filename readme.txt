@@ -1,5 +1,5 @@
 MS-DOS Player for Win32-x64 console
-								11/15/2026
+								11/18/2026
 
 ----- What's This
 
@@ -854,11 +854,20 @@ INT 21H		MS-DOS System Call
 	5BH	Create New File
 	5CH	Lock/Unlock File Access
 	5D00H	Server Function Call
+	5D01H	Commit All Files For Specified Computer/Process
+	5D04H	SHARE.EXE - Close All Files For Given Process
+	5D05H	SHARE.EXE - Get Open File List Entry
 	5D06H	Get Address Of DOS Swappable Data Area
 	5D0AH	Set Extended Error Information
 	5E00H	Get Machine Name
+	5E01H	Set Machine Name
+	5F00H	Get Redirection Mode
+	5F01H	Set Redirection Mode
 	5F02H	Get Redirection List Entry
+	5F03H	Redirect Device
+	5F04H	Cancel Redirection
 	5F05H	Get Extended Redirection List Entry
+	5F06H	Get Full Redirection List
 	5F07H	Enable Drive
 	5F08H	Disable Drive
 	60H	Canonicalize Filename Or Path
@@ -937,6 +946,7 @@ INT 2FH		Multiplex Interrupt
 
 	0500H	DOS 3.0+ Critical Error Handler - Installation Check
 	05xxH	DOS 3.0+ Critical Error Handler - Expand Error Into String
+	1000H	SHARE.EXE - Installation Check
 	1200H	DOS 3.0+ internal - Installation Check
 	1202H	DOS 3.0+ internal - Get Interrupt Address
 	1203H	DOS 3.0+ Internal - Get DOS Data Segment
@@ -956,6 +966,7 @@ INT 2FH		Multiplex Interrupt
 	1220H	DOS 3.0+ internal - Get Job File Table Entry
 	1221H	DOS 3.0+ internal - Canonicalize File Name
 	1222H	DOS 3.0+ internal - Set Extended Error Info
+	1224H	DOS 3.0+ internal - Sharing Retry Delay
 	1225H	DOS 3.0+ internal - Get Length Of ASCIZ String
 	1226H	DOS 3.3+ internal - Open File
 	1227H	DOS 3.3+ internal - Close File

@@ -12,6 +12,9 @@ Mr. BlueRain-debug
 https://github.com/mamedev/mame/commit/ce4fc166e50628c765e051ab0f356a3862f57ed3
 Mr. Dark Best
 https://github.com/mamedev/mame/commit/b2e5b579c118cda83692b9fb9abf41241c77ddbf
+Mr. Miodrag Milanovic
+https://github.com/mamedev/mame/commit/248dd0dfc5061ad3dcc58b43ad0045a28fd7f177
+https://github.com/mamedev/mame/commit/2da7fb596daf69e38a07947f080a9743bc0aced7
 
 i386_state are removed and all its members are changed to global variables.
 All registers can be accessed directly without cpustate->.

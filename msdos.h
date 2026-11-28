@@ -1298,6 +1298,7 @@ typedef struct file_handler_s {
 	int id;
 	int atty;
 	int mode;
+	int lock_count;
 	UINT16 info;
 	UINT16 psp;
 	int sio_port; // 1-4
@@ -1377,6 +1378,9 @@ process_t process_table[MAX_PROCESS];
 dtainfo_t dtalist[MAX_DTAINFO];
 
 UINT16 malloc_strategy = 0;
+
+UINT16 sharing_retry_delay = 1;
+UINT16 sharing_retry_count = 3;
 
 char comspec_path[MAX_PATH] = "C:\\COMMAND.COM";
 

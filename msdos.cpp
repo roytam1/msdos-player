@@ -404,11 +404,24 @@ BOOL MyFindNextFileA(HANDLE hFindFile, LPWIN32_FIND_DATAA lpFindFileData)
 	return bResult;
 }
 
+bool msdos_is_unc_path(const char *path);
+
 BOOL MyGetSingleLevelLongName(LPCSTR lpszShortPath, LPSTR lpszLongName, DWORD ccBuffer)
 {
 	if(lpszShortPath[0] != '\0' && lpszShortPath[1] == ':') {
 		if(lpszShortPath[2] == '\0' || (lpszShortPath[2] == '\\' && lpszShortPath[3] == '\0')) {
 			return FALSE;
+		}
+	}
+	if(msdos_is_unc_path(lpszShortPath)) {
+		const char *p = lpszShortPath + 2;
+		const char *slash1 = my_strchr(p, '\\');
+		if(slash1 == NULL) {
+			return FALSE; // only "\\SERVER"
+		}
+		const char *slash2 = my_strchr(slash1 + 1, '\\');
+		if(slash2 == NULL || *(slash2 + 1) == '\0') {
+			return FALSE; // "\\SERVER\SHARE" or "\\SERVER\SHARE\"
 		}
 	}
 	HANDLE hFind;
@@ -755,6 +768,30 @@ const char *MyGetVolumePathNameA(LPCSTR lpRootPathName)
 {
 	static char szVolumePath[MAX_PATH];
 	
+	if(msdos_is_unc_path(lpRootPathName)) {
+		// Create "\\SERVER\SHARE\"
+		if(MyGetVolumePathNameA(lpRootPathName, szVolumePath, MAX_PATH)) {
+			if(!my_str_endswith(szVolumePath, '\\')) {
+				my_strcat_s(szVolumePath, sizeof(szVolumePath), "\\");
+			}
+			return szVolumePath;
+		}
+		my_strcpy_s(szVolumePath, sizeof(szVolumePath), lpRootPathName);
+		for(int i = 0; szVolumePath[i] != '\0'; i++) {
+			if(szVolumePath[i] == '/') szVolumePath[i] = '\\';
+		}
+		char *pServer = szVolumePath + 2;
+		char *pShare = my_strchr(pServer, '\\');
+		if(pShare != NULL) {
+			char *pEnd = my_strchr(pShare + 1, '\\');
+			if(pEnd != NULL) {
+				*(pEnd + 1) = '\0';
+			} else {
+				my_strcat_s(szVolumePath, sizeof(szVolumePath), "\\");
+			}
+			return szVolumePath;
+		}
+	}
 	if(lpRootPathName[0] >= 'A' && lpRootPathName[0] <= 'Z' && lpRootPathName[1] == ':') {
 		my_snprintf(szVolumePath, sizeof(szVolumePath), "%c:\\", lpRootPathName[0]);
 	} else if(lpRootPathName[0] >= 'a' && lpRootPathName[0] <= 'z' && lpRootPathName[1] == ':') {
@@ -6877,6 +6914,11 @@ int msdos_is_prn_path(const char *path)
 	return(0);
 }
 
+bool msdos_is_unc_path(const char *path)
+{
+	return(path != NULL && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/'));
+}
+
 bool msdos_is_valid_drive(int drv)
 {
 	return(drv >= 0 && drv < 26 && (GetLogicalDrives() & (1 << drv)) != 0);
@@ -7098,13 +7140,49 @@ int msdos_error_class(UINT16 code)
 	}
 }
 
-int msdos_open(const char *path, int oflag)
+int msdos_open(const char *path, int oflag, UINT8 dos_mode = 0x40)
 {
+#if 0
 	if((oflag & (_O_RDONLY | _O_WRONLY | _O_RDWR)) != _O_RDONLY) {
 		return(my_open(path, oflag));
 	}
+#endif
+	DWORD access = 0;
+	switch(oflag & (_O_RDONLY | _O_WRONLY | _O_RDWR)) {
+	case _O_RDONLY:
+		access = GENERIC_READ | FILE_WRITE_ATTRIBUTES;
+		break;
+	case _O_WRONLY:
+		access = GENERIC_WRITE;
+		break;
+	case _O_RDWR:
+		access = GENERIC_READ | GENERIC_WRITE;
+		break;
+	default:
+		access = GENERIC_READ;
+		break;
+	}
 	
-	SECURITY_ATTRIBUTES sa = { sizeof(SECURITY_ATTRIBUTES), NULL, !(oflag & _O_NOINHERIT) };
+	DWORD share_mode = 0;
+	switch(dos_mode & 0x70) {
+	case 0x10:
+		share_mode = 0;
+		break;
+	case 0x20:
+		share_mode = FILE_SHARE_READ;
+		break;
+	case 0x30:
+		share_mode = FILE_SHARE_WRITE;
+		break;
+	case 0x40:
+	case 0x00:
+	default:
+		share_mode = FILE_SHARE_READ | FILE_SHARE_WRITE;
+		break;
+	}
+	
+	BOOL inherit = !(oflag & _O_NOINHERIT) && !(dos_mode & 0x80);
+	SECURITY_ATTRIBUTES sa = { sizeof(SECURITY_ATTRIBUTES), NULL, inherit };
 	DWORD disposition;
 	switch(oflag & (_O_CREAT | _O_EXCL | _O_TRUNC)) {
 	default:
@@ -7127,19 +7205,32 @@ int msdos_open(const char *path, int oflag)
 		break;
 	}
 	
-	HANDLE h = MyCreateFileA(path, GENERIC_READ | FILE_WRITE_ATTRIBUTES,
-		FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, disposition,
-		FILE_ATTRIBUTE_NORMAL, NULL);
-	if(h == INVALID_HANDLE_VALUE) {
+	HANDLE h = INVALID_HANDLE_VALUE;
+	for(int retry = 0; retry <= sharing_retry_count; retry++) {
+		h = MyCreateFileA(path, access, share_mode, &sa, disposition,
+			FILE_ATTRIBUTE_NORMAL, NULL);
+		if(h != INVALID_HANDLE_VALUE) {
+			break;
+		}
+		DWORD err = GetLastError();
+		if(err != ERROR_SHARING_VIOLATION && err != ERROR_LOCK_VIOLATION) {
+			break;
+		}
+		if(retry < sharing_retry_count) {
+//			Sleep(sharing_retry_delay);
+			Sleep((DWORD)sharing_retry_delay * 10 + (retry * 5));
+		}
+	}
+	if(h == INVALID_HANDLE_VALUE && (access & FILE_WRITE_ATTRIBUTES)) {
 		// FILE_WRITE_ATTRIBUTES may not be granted for standard users.
 		// Retry without FILE_WRITE_ATTRIBUTES.
-		h = MyCreateFileA(path, GENERIC_READ,
-			FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, disposition,
+		access &= ~FILE_WRITE_ATTRIBUTES;
+		h = MyCreateFileA(path, access, share_mode, &sa, disposition,
 			FILE_ATTRIBUTE_NORMAL, NULL);
-		if(h == INVALID_HANDLE_VALUE) {
-			_doserrno = msdos_error_code(GetLastError());
-			return(-1);
-		}
+	}
+	if(h == INVALID_HANDLE_VALUE) {
+		_doserrno = msdos_error_code(GetLastError());
+		return(-1);
 	}
 	
 	int fd = _open_osfhandle((intptr_t) h, oflag);
@@ -7261,6 +7352,7 @@ void msdos_file_handler_open(int fd, const char *path, int atty, int mode, UINT1
 	file_handler[fd].id = id++;	// dummy id for int 21h ax=71a6h
 	file_handler[fd].atty = (sio_port == 0 && lpt_port == 0) ? atty : 0;
 	file_handler[fd].mode = mode;
+	file_handler[fd].lock_count = 0;
 	file_handler[fd].info = info;
 	file_handler[fd].psp = psp_seg;
 	file_handler[fd].sio_port = sio_port;
@@ -7275,7 +7367,9 @@ void msdos_file_handler_open(int fd, const char *path, int atty, int mode, UINT1
 	sft->open_mode = file_handler[fd].mode;
 	sft->attrib = MyGetFileAttributesA(file_handler[fd].path) & 0xff;
 	sft->dev_info = file_handler[fd].info & 0xff;
-	
+	if(sft->open_mode & 0x80) {
+		sft->dev_info |= 0x1000;
+	}
 	if(!(file_handler[fd].info & 0x80)) {
 		sft->dev_driver.w.l = sizeof(dpb_t) * (file_handler[fd].info & 0x1f);
 		sft->dev_driver.w.h = DPB_TOP >> 4;
@@ -7317,10 +7411,17 @@ void msdos_file_handler_dup(int dst, int src, UINT16 psp_seg)
 	file_handler[dst].id = file_handler[src].id;
 	file_handler[dst].atty = file_handler[src].atty;
 	file_handler[dst].mode = file_handler[src].mode;
+	file_handler[dst].lock_count = file_handler[src].lock_count;
 	file_handler[dst].info = file_handler[src].info;
 	file_handler[dst].psp = psp_seg;
 	file_handler[dst].sio_port = file_handler[src].sio_port;
 	file_handler[dst].lpt_port = file_handler[src].lpt_port;
+	
+	sft_t *sft_src = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * src);
+	sft_t *sft_dst = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * dst);
+	sft_src->ref_count++;
+	memcpy(sft_dst, sft_src, sizeof(sft_t));
+	sft_dst->ref_count = sft_src->ref_count;
 }
 
 int msdos_file_handler_close(int fd)
@@ -15993,9 +16094,14 @@ inline void msdos_int_21h_3ah(int lfn)
 inline void msdos_int_21h_3bh(int lfn)
 {
 	const char *path = msdos_trimmed_path((char *)(mem + CPU_DS_BASE + CPU_DX), lfn, 1);
+	if(msdos_is_unc_path(path)) {
+		CPU_AX = 3; // path not found
+		CPU_SET_C_FLAG(1);
+		return;
+	}
 	DWORD attr;
 	if (((attr = MyGetFileAttributesA(path)) == INVALID_FILE_ATTRIBUTES) || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-		CPU_AX = 3;	// must be 3 (path not found)
+		CPU_AX = 3; // must be 3 (path not found)
 		CPU_SET_C_FLAG(1);
 	} else {
 		int drv = msdos_drive_number(path);
@@ -16029,7 +16135,7 @@ inline void msdos_int_21h_3ch()
 		}
 #endif
 	} else {
-		fd = my_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+		fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, 0x00);
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_3ch\tfd=%d\trw\t%s\n", fd, path);
@@ -16062,7 +16168,7 @@ inline void msdos_int_21h_3dh()
 		if(msdos_is_device_path(path)) {
 			fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
 		} else {
-			fd = msdos_open(path, file_mode[mode].mode);
+			fd = msdos_open(path, file_mode[mode].mode, CPU_AL);
 		}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
@@ -16072,6 +16178,11 @@ inline void msdos_int_21h_3dh()
 		if(fd != -1) {
 			CPU_AX = fd;
 			msdos_file_handler_open(fd, path, _isatty(fd), mode, msdos_device_info(path), current_psp, sio_port, lpt_port);
+			sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
+			sft->open_mode = CPU_AL;
+			if(CPU_AL & 0x80) {
+				sft->dev_info |= 0x1000;
+			}
 			msdos_psp_set_file_table(fd, fd, current_psp);
 		} else {
 			CPU_AX = msdos_error_code(_doserrno);
@@ -16759,6 +16870,12 @@ inline void msdos_int_21h_44h()
 		}
 		break;
 	case 0x0b: // Set Sharing Retry Count
+		if(CPU_CX != 0) {
+			sharing_retry_delay = CPU_CX;
+		}
+		if(CPU_DX != 0) {
+			sharing_retry_count = CPU_DX;
+		}
 		break;
 	case 0x0c: // Generic Character Device Request
 		if(CPU_CL == 0x45) {
@@ -17728,26 +17845,31 @@ inline void msdos_int_21h_5ah()
 	char tmp[MAX_PATH];
 	
 	if(MyGetTempFileNameA(path, "TMP", 0, tmp)) {
-		int fd = my_open(tmp, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+		int fd = msdos_open(tmp, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, 0x00);
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_5ah\tfd=%d\trw\t%s\n", fd, tmp);
 		}
 #endif
-		MySetFileAttributesA(tmp, msdos_file_attribute_create(CPU_CX) & ~FILE_ATTRIBUTE_READONLY);
-		CPU_AX = fd;
-		msdos_file_handler_open(fd, path, _isatty(fd), 2, msdos_drive_number(path), current_psp);
-		msdos_psp_set_file_table(fd, fd, current_psp);
-		
-		strcpy(path, tmp);
-		int dx = CPU_DX + len;
-		int ds = CPU_DS;
-		while(dx > 0xffff) {
-			dx -= 0x10;
-			ds++;
+		if(fd != -1) {
+			MySetFileAttributesA(tmp, msdos_file_attribute_create(CPU_CX) & ~FILE_ATTRIBUTE_READONLY);
+			CPU_AX = fd;
+			msdos_file_handler_open(fd, tmp, _isatty(fd), 2, msdos_drive_number(tmp), current_psp);
+			msdos_psp_set_file_table(fd, fd, current_psp);
+			
+			strcpy(path, tmp);
+			int dx = CPU_DX + len;
+			int ds = CPU_DS;
+			while(dx > 0xffff) {
+				dx -= 0x10;
+				ds++;
+			}
+			CPU_DX = dx;
+			CPU_LOAD_SREG(CPU_DS_INDEX, ds);
+		} else {
+			CPU_AX = msdos_error_code(_doserrno);
+			CPU_SET_C_FLAG(1);
 		}
-		CPU_DX = dx;
-		CPU_LOAD_SREG(CPU_DS_INDEX, ds);
 	} else {
 		CPU_AX = msdos_error_code(GetLastError());
 		CPU_SET_C_FLAG(1);
@@ -17768,7 +17890,7 @@ inline void msdos_int_21h_5bh()
 		CPU_AX = 0x50;
 		CPU_SET_C_FLAG(1);
 	} else {
-		int fd = my_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+		int fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_EXCL, 0x00);
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_5bh\tfd=%d\trw\t%s\n", fd, path);
@@ -17793,7 +17915,7 @@ inline void msdos_int_21h_5ch()
 	
 	if(fd < process->max_files && file_handler[fd].valid) {
 		if(CPU_AL == 0 || CPU_AL == 1) {
-			static const int modes[2] = {_LK_LOCK, _LK_UNLCK};
+			static const int modes[2] = {_LK_NBLCK, _LK_UNLCK};
 			UINT32 pos = _tell(fd);
 			UINT32 len = (CPU_SI << 16) | CPU_DI;
 			if(CPU_SI == 0xffff && CPU_DI == 0xffff) {
@@ -17801,8 +17923,31 @@ inline void msdos_int_21h_5ch()
 				len = _tell(fd) - ((CPU_CX << 16) | CPU_DX);
 			}
 			_lseek(fd, (CPU_CX << 16) | CPU_DX, SEEK_SET);
-			if(_locking(fd, modes[CPU_AL], len)) {
-				CPU_AX = msdos_error_code(_doserrno);
+			
+			int res = -1;
+			int max_retries = (CPU_AL == 0) ? sharing_retry_count : 0;
+			for(int retry = 0; retry <= max_retries; retry++) {
+				res = _locking(fd, modes[CPU_AL], len);
+				if(res == 0) {
+					break;
+				}
+				if(_doserrno != ERROR_LOCK_VIOLATION && _doserrno != ERROR_SHARING_VIOLATION && errno != EACCES && errno != EDEADLOCK) {
+					break;
+				}
+				if(retry < max_retries) {
+//					Sleep(sharing_retry_delay);
+					Sleep((DWORD)sharing_retry_delay * 10 + (retry * 5));
+				}
+			}
+			if(res == 0) {
+				if(CPU_AL == 0) {
+					file_handler[fd].lock_count++;
+				} else if(file_handler[fd].lock_count > 0) {
+					file_handler[fd].lock_count--;
+				}
+			} else {
+				DWORD win_err = GetLastError();
+				CPU_AX = (win_err != 0) ? msdos_error_code(win_err) : 0x0021; // Lock violation (33)
 				CPU_SET_C_FLAG(1);
 			}
 			_lseek(fd, pos, SEEK_SET);
@@ -17848,11 +17993,74 @@ inline void msdos_int_21h_5dh()
 			CPU_SET_C_FLAG(1);
 		}
 		break;
-//	case 0x01: // DOS 3.1+ internal - Commit All Files For Specified Computer/Process
+	case 0x01: // DOS 3.1+ internal - Commit All Files For Specified Computer/Process
+		if(*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0x12) == 0x0000) {
+			process_t *process = msdos_process_info_get(current_psp);
+			for(int i = 0; i < process->max_files; i++) {
+				int fd = msdos_psp_get_file_table(i, current_psp);
+				if(fd < process->max_files && file_handler[fd].valid && !file_handler[fd].atty) {
+					_commit(fd);
+				}
+			}
+		} else {
+			CPU_AX = 0x49; // network software not installed
+			CPU_SET_C_FLAG(1);
+		}
+		break;
 //	case 0x02: // DOS 3.1+ internal - SHARE.EXE - Close File By Name
-//	case 0x03: // DOS 3.1+ internal - SHARE.EXE - Close ALL Files For Given Computer
-//	case 0x04: // DOS 3.1+ internal - SHARE.EXE - Close ALL Files For Given Process
-//	case 0x05: // DOS 3.1+ internal - SHARE.EXE - Get Open File List Entry
+//	case 0x03: // DOS 3.1+ internal - SHARE.EXE - Close All Files For Given Computer
+	case 0x04: // DOS 3.1+ internal - SHARE.EXE - Close All Files For Given Process
+		{
+			UINT32 dpl_addr = CPU_DS_BASE + CPU_DX;
+			UINT16 target_psp  = *(UINT16 *)(mem + dpl_addr + 0x10); // DPL.PSP
+			UINT16 computer_id = *(UINT16 *)(mem + dpl_addr + 0x12); // DPL.ID
+			
+			if(computer_id == 0x0000) {
+				if(target_psp == 0x0000) {
+					target_psp = current_psp;
+				}
+				for(int i = 0; i < MAX_FILES; i++) {
+					if(file_handler[i].valid && file_handler[i].psp == target_psp) {
+						if(!msdos_file_handler_close(i)) {
+							_close(i);
+						}
+						msdos_psp_set_file_table(i, 0xff, target_psp);
+					}
+				}
+				if(target_psp == current_psp) {
+					msdos_stdio_reopen();
+				}
+			} else {
+				CPU_AX = 0x49; // network software not installed
+				CPU_SET_C_FLAG(1);
+			}
+		}
+		break;
+	case 0x05: // DOS 3.1+ internal - SHARE.EXE - Get Open File List Entry
+		{
+			UINT32 dpl_addr = CPU_DS_BASE + CPU_DX;
+			UINT16 target_index = *(UINT16 *)(mem + dpl_addr + 0x02); // DPL.BX (open file list index)
+			UINT16 file_index   = *(UINT16 *)(mem + dpl_addr + 0x04); // DPL.CX (file index within entry)
+			int current_index = 0;
+			
+			for(int fd = 0; fd < max_files; fd++) {
+				if(file_handler[fd].valid && !file_handler[fd].atty && !(file_handler[fd].info & 0x8000)) {
+					if(current_index == target_index && file_index == 0) {
+						sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
+						my_strcpy_s((char *)(mem + WORK_TOP), 260, file_handler[fd].path);
+						CPU_LOAD_SREG(CPU_ES_INDEX, WORK_TOP >> 4);
+						CPU_DI = 0x0000;
+						CPU_BX = 0x0000; // machine ID (0 = local)
+						CPU_CX = (UINT16)file_handler[fd].lock_count;
+						return;
+					}
+					current_index++;
+				}
+			}
+			CPU_AX = 0x12; // no more files
+			CPU_SET_C_FLAG(1);
+		}
+		break;
 	case 0x06: // DOS 3.0+ internal - Get Address Of DOS Swappable Data Area
 		CPU_LOAD_SREG(CPU_DS_INDEX, SDA_TOP >> 4);
 		CPU_SI = offsetof(sda_t, crit_error_flag);
@@ -17905,14 +18113,22 @@ inline void msdos_int_21h_5dh()
 
 inline void msdos_int_21h_5eh()
 {
+	static char net_machine_name[16] = {0};
+	static UINT8 net_machine_name_valid = 0;
+	static UINT8 net_machine_name_num = 1;
+	
 	switch(CPU_AL) {
 	case 0x00: // DOS 3.1+ network - Get Machine Name
 		{
+			char *dest = (char *)(mem + CPU_DS_BASE + CPU_DX);
 			char name[256] = {0};
 			DWORD dwSize = 256;
 			
-			if(GetComputerNameA(name, &dwSize)) {
-				char *dest = (char *)(mem + CPU_DS_BASE + CPU_DX);
+			if(net_machine_name_valid != 0) {
+				memcpy(dest, net_machine_name, 16);
+				CPU_CH = net_machine_name_valid;
+				CPU_CL = net_machine_name_num;
+			} else if(GetComputerNameA(name, &dwSize)) {
 				for(int i = 0; i < 15; i++) {
 					dest[i] = (i < strlen(name)) ? name[i] : ' ';
 				}
@@ -17925,7 +18141,17 @@ inline void msdos_int_21h_5eh()
 			}
 		}
 		break;
-//	case 0x01: // DOS 3.1+ network - Set Machine Name
+	case 0x01: // DOS 3.1+ network - Set Machine Name
+		{
+			const char *src = (const char *)(mem + CPU_DS_BASE + CPU_DX);
+			for(int i = 0; i < 15; i++) {
+				net_machine_name[i] = (src[i] != '\0') ? src[i] : ' ';
+			}
+			net_machine_name[15] = '\0';
+			net_machine_name_valid = CPU_CH;
+			net_machine_name_num = CPU_CL;
+		}
+		break;
 //	case 0x02: // DOS 3.1+ network - Set Network Printer Setup String
 //	case 0x03: // DOS 3.1+ network - Get Network Printer Setup String
 //	case 0x04: // DOS 3.1+ network - Set Printer Mode
@@ -17942,9 +18168,26 @@ inline void msdos_int_21h_5eh()
 inline void msdos_int_21h_5fh()
 {
 	switch(CPU_AL) {
-//	case 0x00: // DOS 3.1+ network - Get Redirection Mode
-//	case 0x01: // DOS 3.1+ network - Set Redirection Mode
+	case 0x00: // DOS 3.1+ network - Get Redirection Mode
+		if(CPU_BL == 0x04) {
+			CPU_BH = 0x01; // disk drive redirection enabled
+		} else if(CPU_BL == 0x03) {
+			CPU_BH = 0x00; // printer redirection disabled
+		} else {
+			CPU_AX = 0x01;
+			CPU_SET_C_FLAG(1);
+		}
+		break;
+	case 0x01: // DOS 3.1+ network - Set Redirection Mode
+		if(CPU_BL == 0x04 || CPU_BL == 0x03) {
+			// do nothing
+		} else {
+			CPU_AX = 0x01;
+			CPU_SET_C_FLAG(1);
+		}
+		break;
 	case 0x05: // DOS 4.0+ network - Get Extended Redirection List Entry
+	case 0x06: // Network - Get Full Redirection List
 		CPU_BP = 0;
 		for(int i = 0; i < 26; i++) {
 			if(msdos_is_remote_drive(i)) {
@@ -17958,13 +18201,23 @@ inline void msdos_int_21h_5fh()
 					char volume[] = "A:";
 					volume[0] = 'A' + i;
 					DWORD dwSize = 128;
-					strcpy((char *)(mem + CPU_DS_BASE + CPU_SI), volume);
-					if(WNetGetConnectionA(volume, (char *)(mem + CPU_ES_BASE + CPU_DI), &dwSize) != NO_ERROR) {
-						*(char *)(mem + CPU_ES_BASE + CPU_DI) = '\0';
+					char *local_dst = (char *)(mem + CPU_DS_BASE + CPU_SI);
+					char *remote_dst = (char *)(mem + CPU_ES_BASE + CPU_DI);
+					
+					strcpy(local_dst, volume);
+					if(WNetGetConnectionA(volume, remote_dst, &dwSize) != NO_ERROR) {
+						remote_dst[0] = '\0';
 					}
+					if(CPU_AL == 0x06) {
+						// "\\SERVER\SHARE\0<password>\0"
+						size_t len = strlen(remote_dst);
+						remote_dst[len + 1] = '\0'; // terminator of empty password
+						CPU_DX = 0x0000;
+					}
+					cds_t *cds = (cds_t *)(mem + CDS_TOP + sizeof(cds_t) * i);
 					CPU_BH = 0x00; // valid
 					CPU_BL = 0x04; // disk drive
-					CPU_CX = 0x00; // LANtastic
+					CPU_CX = cds->word_3; // stored user parameter from AL=03h
 					return;
 				}
 				index++;
@@ -17973,9 +18226,46 @@ inline void msdos_int_21h_5fh()
 		CPU_AX = 0x12; // no more files
 		CPU_SET_C_FLAG(1);
 		break;
-//	case 0x03: // DOS 3.1+ network - Redirect Device
-//	case 0x04: // DOS 3.1+ network - Cancel Redirection
-//	case 0x06: // Network - Get Full Redirection List
+	case 0x03: // DOS 3.1+ network - Redirect Device
+		if(CPU_BL == 0x04) { // disk drive
+			NETRESOURCEA nr = {0};
+			nr.dwType = RESOURCETYPE_DISK;
+			nr.lpLocalName = (LPSTR)(mem + CPU_DS_BASE + CPU_SI);
+			nr.lpRemoteName = (LPSTR)(mem + CPU_ES_BASE + CPU_DI);
+			DWORD res = WNetAddConnection2A(&nr, NULL, NULL, 0);
+			if(res == NO_ERROR) {
+				int drv = (nr.lpLocalName[0] & ~0x20) - 'A';
+				if(drv >= 0 && drv < 26) {
+					msdos_cds_update(drv);
+					cds_t *cds = (cds_t *)(mem + CDS_TOP + sizeof(cds_t) * drv);
+					cds->word_3 = CPU_CX;
+				}
+			} else {
+				CPU_AX = msdos_error_code(res);
+				CPU_SET_C_FLAG(1);
+			}
+		} else {
+			CPU_AX = 0x01;
+			CPU_SET_C_FLAG(1);
+		}
+		break;
+	case 0x04: // DOS 3.1+ network - Cancel Redirection
+		{
+			LPCSTR local_name = (LPCSTR)(mem + CPU_DS_BASE + CPU_SI);
+			DWORD res = WNetCancelConnection2A(local_name, 0, FALSE);
+			if(res == NO_ERROR) {
+				if(local_name[0] != '\0' && local_name[1] == ':') {
+					int drv = (local_name[0] & ~0x20) - 'A';
+					if(drv >= 0 && drv < 26) {
+						msdos_cds_update(drv);
+					}
+				}
+			} else {
+				CPU_AX = msdos_error_code(res);
+				CPU_SET_C_FLAG(1);
+			}
+		}
+		break;
 	case 0x07: // DOS 5+ - Enable Drive
 		if(msdos_is_valid_drive(CPU_DL)) {
 			msdos_cds_update(CPU_DL);
@@ -17996,7 +18286,7 @@ inline void msdos_int_21h_5fh()
 	default:
 //		unimplemented_21h("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x21, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
 //		CPU_AX = 0x01;
-		CPU_AX = 0x49; //  network software not installed
+		CPU_AX = 0x49; // network software not installed
 		CPU_SET_C_FLAG(1);
 		break;
 	}
@@ -18265,7 +18555,7 @@ inline void msdos_int_21h_68h()
 	int fd = msdos_psp_get_file_table(CPU_BX, current_psp);
 	
 	if(fd < process->max_files && file_handler[fd].valid) {
-		// fflush(_fdopen(fd, ""));
+		_commit(fd);
 	} else {
 		CPU_AX = 0x06;
 		CPU_SET_C_FLAG(1);
@@ -18339,7 +18629,7 @@ inline void msdos_int_21h_6ch(int lfn)
 				if(msdos_is_device_path(path)) {
 					fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
 				} else {
-					fd = msdos_open(path, file_mode[mode].mode);
+					fd = msdos_open(path, file_mode[mode].mode, CPU_BL);
 				}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
@@ -18350,6 +18640,11 @@ inline void msdos_int_21h_6ch(int lfn)
 					CPU_AX = fd;
 					CPU_CX = 1;
 					msdos_file_handler_open(fd, path, _isatty(fd), mode, msdos_device_info(path), current_psp, sio_port, lpt_port);
+					sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
+					sft->open_mode = CPU_BL;
+					if(CPU_BL & 0x80) {
+						sft->dev_info |= 0x1000;
+					}
 					msdos_psp_set_file_table(fd, fd, current_psp);
 				} else {
 					CPU_AX = msdos_error_code(_doserrno);
@@ -18364,7 +18659,7 @@ inline void msdos_int_21h_6ch(int lfn)
 				if(msdos_is_device_path(path)) {
 					fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
 				} else {
-					fd = my_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+					fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL);
 				}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
@@ -18379,6 +18674,11 @@ inline void msdos_int_21h_6ch(int lfn)
 					CPU_AX = fd;
 					CPU_CX = 3;
 					msdos_file_handler_open(fd, path, _isatty(fd), 2, msdos_device_info(path), current_psp, sio_port, lpt_port);
+					sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
+					sft->open_mode = CPU_BL;
+					if(CPU_BL & 0x80) {
+						sft->dev_info |= 0x1000;
+					}
 					msdos_psp_set_file_table(fd, fd, current_psp);
 				} else {
 					CPU_AX = msdos_error_code(_doserrno);
@@ -18396,7 +18696,7 @@ inline void msdos_int_21h_6ch(int lfn)
 		} else {
 			// file not exists
 			if(CPU_DL & 0x10) {
-				int fd = my_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+				int fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL);
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
 					fprintf(fp_debug_log, "int21h_6ch\tfd=%d\t%s\t%s\n", fd, file_mode[mode].str, path);
@@ -18407,6 +18707,11 @@ inline void msdos_int_21h_6ch(int lfn)
 					CPU_AX = fd;
 					CPU_CX = 2;
 					msdos_file_handler_open(fd, path, _isatty(fd), 2, msdos_drive_number(path), current_psp);
+					sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
+					sft->open_mode = CPU_BL;
+					if(CPU_BL & 0x80) {
+						sft->dev_info |= 0x1000;
+					}
 					msdos_psp_set_file_table(fd, fd, current_psp);
 				} else {
 					CPU_AX = msdos_error_code(_doserrno);
@@ -19396,6 +19701,21 @@ inline void msdos_int_2fh_06h()
 	}
 }
 
+inline void msdos_int_2fh_10h()
+{
+	switch(CPU_AL) {
+	case 0x00:
+		// SHARE is installed
+		CPU_AL = 0xff;
+		break;
+	default:
+		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
+		CPU_AX = 0x01;
+		CPU_SET_C_FLAG(1);
+		break;
+	}
+}
+
 inline void msdos_int_2fh_11h()
 {
 	switch(CPU_AL) {
@@ -19626,7 +19946,10 @@ inline void msdos_int_2fh_12h()
 		}
 		break;
 //	case 0x23: // DOS 3.0+ internal - Check If Character Device
-//	case 0x24: // DOS 3.0+ internal - Sharing Retry Delay
+	case 0x24: // DOS 3.0+ internal - Sharing Retry Delay
+//		Sleep(sharing_retry_delay);
+		Sleep((DWORD)sharing_retry_delay * 10);
+		break;
 	case 0x25:
 		CPU_CX = (UINT16)strlen((char *)(mem + CPU_DS_BASE + CPU_SI));
 		break;
@@ -23424,6 +23747,7 @@ void msdos_syscall(unsigned num)
 		switch(CPU_AH) {
 		case 0x05: msdos_int_2fh_05h(); break;
 		case 0x06: msdos_int_2fh_06h(); break;
+		case 0x10: msdos_int_2fh_10h(); break;
 		case 0x11: msdos_int_2fh_11h(); break;
 		case 0x12: msdos_int_2fh_12h(); break;
 		case 0x13: msdos_int_2fh_13h(); break;
