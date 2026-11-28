@@ -840,7 +840,7 @@ UINT32 UMB_TOP = EMS_TOP; // EMS is disabled
 #define SHADOW_BUF_TOP	0xf8000
 // text VRAM size: 80x25x2 = 4000 = 0fa0h
 // fffa0h-fffefh can be used for dummy routines
-#define DUMMY_SIZE	0x30
+#define DUMMY_SIZE	0x40
 #define DUMMY_TOP	(0xffff0 - DUMMY_SIZE)
 //#define EMB_TOP	0x10fff0
 #define EMB_TOP		0x110000 // align to 4KB
@@ -882,6 +882,7 @@ int env_size = 0x2000;
 #define PSP_SYSTEM	0x0008
 
 #define MAX_FILES	128
+#define MAX_FILE_LOCKS	256
 #define MAX_PROCESS	16
 #define MAX_DTAINFO	128
 #define LFN_DTA_LADDR	0x10FFF0
@@ -1298,13 +1299,25 @@ typedef struct file_handler_s {
 	int id;
 	int atty;
 	int mode;
-	int lock_count;
 	UINT16 info;
 	UINT16 psp;
 	int sio_port; // 1-4
 	int lpt_port; // 1-3
 	HANDLE nt_handle;
+	bool file_id_checked;
+	bool has_file_id;
+	DWORD volume_serial;
+	DWORD file_index_high;
+	DWORD file_index_low;
 } file_handler_t;
+
+typedef struct file_lock_s {
+	bool used;
+	int fd;
+	UINT16 psp;
+	DWORD offset;
+	DWORD length;
+} file_lock_t;
 
 static const struct {
 	int mode;
@@ -1367,10 +1380,12 @@ UINT8 win_minor_version = 10;
 UINT16 first_mcb;
 UINT16 current_psp;
 
+PAIR32 dos_caller_regs = {0};
 int retval = 0;
 UINT16 error_code = 0;
 
 file_handler_t file_handler[MAX_FILES] = {0};
+file_lock_t file_locks[MAX_FILE_LOCKS] = {0};
 int max_files = 20;
 UINT8 file_buffer[0x100000];
 

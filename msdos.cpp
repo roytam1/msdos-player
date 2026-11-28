@@ -505,13 +505,12 @@ DWORD MyGetLongPathNameA(LPCSTR lpszShortPath, LPSTR lpszLongPath, DWORD cchBuff
 		typedef DWORD (WINAPI* GetLongPathNameFunction)(LPCSTR, LPSTR, DWORD);
 		GetLongPathNameFunction lpfnGetLongPathNameA = NULL;
 		
-		if((hLibrary = LoadLibraryA("Kernel32.dll")) != NULL) {
+		if((hLibrary = GetModuleHandleA("Kernel32.dll")) != NULL) {
 			DWORD dwResult = 0;
 			my_strcpy_s(szTempPath, sizeof(szTempPath), lpszShortPath);
 			if((lpfnGetLongPathNameA = reinterpret_cast<GetLongPathNameFunction>(::GetProcAddress(hLibrary, "GetLongPathNameA"))) != NULL) {
 				dwResult = lpfnGetLongPathNameA(szTempPath, szTempPath, cchBuffer);
 			}
-			FreeLibrary(hLibrary);
 			if(dwResult != 0 && my_strchr(szTempPath, '?') == NULL) {
 				my_strcpy_s(lpszLongPath, cchBuffer, szTempPath);
 				return dwResult;
@@ -735,7 +734,7 @@ BOOL MySetFileAttributesA(LPCSTR lpFileName, DWORD dwFileAttributes)
 
 BOOL MyGetVolumePathNameW(LPCWSTR lpszFileName, LPWSTR lpszVolumePathName, DWORD cchBufferLength)
 {
-	HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
+	HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
 	if(hLibrary) {
 		typedef BOOL(WINAPI *GetVolumePathNameWFunction)(LPCWSTR, LPWSTR, DWORD);
 		GetVolumePathNameWFunction lpfnGetVolumePathNameW = reinterpret_cast<GetVolumePathNameWFunction>(::GetProcAddress(hLibrary, "GetVolumePathNameW"));
@@ -743,7 +742,6 @@ BOOL MyGetVolumePathNameW(LPCWSTR lpszFileName, LPWSTR lpszVolumePathName, DWORD
 		if(lpfnGetVolumePathNameW) {
 			result = lpfnGetVolumePathNameW(lpszFileName, lpszVolumePathName, cchBufferLength);
 		}
-		FreeLibrary(hLibrary);
 		return result;
 	}
 	return FALSE;
@@ -1027,23 +1025,6 @@ BOOL KeyLocked(int vk)
 	return ((GetKeyState(vk) & 0x0001) != 0);
 }
 
-void KeyOnOff(UINT vk)
-{
-	HMODULE hLibrary = LoadLibraryA("User32.dll");
-	if(hLibrary) {
-		typedef UINT (WINAPI* MapVirtualKeyFunction)(UINT, UINT);
-		typedef void (WINAPI* KeybdEventFunction)(BYTE, BYTE, DWORD, ULONG_PTR);
-		MapVirtualKeyFunction lpfnMapVirtualKey = reinterpret_cast<MapVirtualKeyFunction>(::GetProcAddress(hLibrary, "MapVirtualKeyA"));
-		KeybdEventFunction lpfnKeybdEvent = reinterpret_cast<KeybdEventFunction>(::GetProcAddress(hLibrary, "keybd_event"));
-		if(lpfnMapVirtualKey && lpfnKeybdEvent) {
-			UINT scan = lpfnMapVirtualKey(vk, 0);
-			lpfnKeybdEvent(vk, scan, 0, 0);
-			lpfnKeybdEvent(vk, scan, KEYEVENTF_KEYUP, 0);
-		}
-		FreeLibrary(hLibrary);
-	}
-}
-
 bool check_file_extension(const char *file_path, const char *ext)
 {
 	if(ext) {
@@ -1230,12 +1211,16 @@ inline BOOL is_sse2_ready()
 	
 	if(result == -1) {
 		result = 0;
-		__cpuid(cpu_info, 0);
-		if(cpu_info[0] >= 1){
-			__cpuid(cpu_info, 1);
-			if(cpu_info[3] & (1 << 26)) {
-				result = 1;
+		__try {
+			__cpuid(cpu_info, 0);
+			if(cpu_info[0] >= 1){
+				__cpuid(cpu_info, 1);
+				if(cpu_info[3] & (1 << 26)) {
+					result = 1;
+				}
 			}
+		} __except(EXCEPTION_EXECUTE_HANDLER) {
+			result = 0;
 		}
 	}
 	return(result == 1);
@@ -1753,7 +1738,7 @@ BOOL MySetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dwCursorPosition)
 
 BOOL MySetConsoleTitleA(LPCSTR lpConsoleTitle)
 {
-#if 0
+#if 1
 	return SetConsoleTitleA(lpConsoleTitle);
 #else
 	return TRUE;
@@ -1810,7 +1795,7 @@ BOOL MySetLocalTime(const SYSTEMTIME *lpSystemTime)
 BOOL MyIsWow64Process(HANDLE hProcess, PBOOL Wow64Process)
 {
 	if(is_winxp_or_later) { // Windows XP SP2 or later
-		HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
 		if(hLibrary) {
 			typedef BOOL(WINAPI *IsWow64ProcessFunction)(HANDLE, PBOOL);
 			IsWow64ProcessFunction lpfnIsWow64Process = reinterpret_cast<IsWow64ProcessFunction>(::GetProcAddress(hLibrary, "IsWow64Process"));
@@ -1818,7 +1803,6 @@ BOOL MyIsWow64Process(HANDLE hProcess, PBOOL Wow64Process)
 			if(lpfnIsWow64Process) {
 				result = lpfnIsWow64Process(hProcess, Wow64Process);
 			}
-			FreeLibrary(hLibrary);
 			return result;
 		}
 	}
@@ -3750,7 +3734,7 @@ DWORD WINAPI debugger_thread(LPVOID)
 	int bind_stat = SOCKET_ERROR;
 	struct timeval timeout;
 	
-	WSAStartup(MAKEWORD(2,0), &was_data);
+	WSAStartup(MAKEWORD(1,1), &was_data);
 	
 	if((svr_socket = socket(AF_INET, SOCK_STREAM, 0)) != INVALID_SOCKET) {
 		memset(&svr_addr, 0, sizeof(svr_addr));
@@ -3943,8 +3927,7 @@ bool is_started_from_console()
 	CONSOLE_SCREEN_BUFFER_INFO csbi;
 	
 	if(is_winxp_or_later) {
-		HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
-		
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
 		if(hLibrary) {
 			typedef DWORD (WINAPI *GetConsoleProcessListFunction)(LPDWORD lpdwProcessList, DWORD dwProcessCount);
 			GetConsoleProcessListFunction lpfnGetConsoleProcessList;
@@ -3952,10 +3935,8 @@ bool is_started_from_console()
 			if(lpfnGetConsoleProcessList) { // Windows XP or later
 				DWORD dwProcessList[32];
 				bool result = (lpfnGetConsoleProcessList(dwProcessList, 32) > 1);
-				FreeLibrary(hLibrary);
 				return(result);
 			}
-			FreeLibrary(hLibrary);
 		}
 	}
 	if(GetConsoleScreenBufferInfo(hConOut, &csbi)) {
@@ -3969,7 +3950,8 @@ bool is_started_from_console()
 
 BOOL is_greater_windows_version(DWORD dwMajorVersion, DWORD dwMinorVersion, WORD wServicePackMajor, WORD wServicePackMinor)
 {
-	HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
+	HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
+	BOOL bResult = FALSE;
 	
 	if(hLibrary) {
 		typedef ULONGLONG (WINAPI* VerSetConditionMaskFunction)(ULONGLONG, DWORD, BYTE);
@@ -4001,49 +3983,77 @@ BOOL is_greater_windows_version(DWORD dwMajorVersion, DWORD dwMinorVersion, WORD
 			MY_VER_SET_CONDITION( dwlConditionMask, VER_SERVICEPACKMINOR, op );
 			
 			// Perform the test.
-			BOOL result = lpfnVerifyVersionInfoA(&osvi, VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR | VER_SERVICEPACKMINOR, dwlConditionMask);
-			FreeLibrary(hLibrary);
-			return(result);
+			bResult = lpfnVerifyVersionInfoA(&osvi, VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR | VER_SERVICEPACKMINOR, dwlConditionMask);
+			return(bResult);
 		}
-		FreeLibrary(hLibrary);
+		
+		typedef BOOL (WINAPI* GetVersionExAFunction)(LPOSVERSIONINFOA);
+		GetVersionExAFunction lpfnGetVersionExA = reinterpret_cast<GetVersionExAFunction>(::GetProcAddress(hLibrary, "GetVersionExA"));
+		
+		if(lpfnGetVersionExA) { // Windows NT 3.5 or later
+			OSVERSIONINFOA osvi;
+			osvi.dwOSVersionInfoSize = sizeof(OSVERSIONINFOA);
+			if(lpfnGetVersionExA(&osvi)) {
+				if(osvi.dwPlatformId != VER_PLATFORM_WIN32_NT) {
+					bResult = FALSE;
+				} else if(osvi.dwMajorVersion > dwMajorVersion) {
+					bResult = TRUE;
+				} else if(osvi.dwMajorVersion < dwMajorVersion) {
+					bResult = FALSE;
+				} else if(osvi.dwMinorVersion > dwMinorVersion) {
+					bResult = TRUE;
+				} else if(osvi.dwMinorVersion < dwMinorVersion) {
+					bResult = FALSE;
+				}
+			}
+			return(bResult);
+		}
 	}
 	
-	OSVERSIONINFOA osvi;
-	osvi.dwOSVersionInfoSize = sizeof(OSVERSIONINFOA);
-	
-	if(GetVersionExA((LPOSVERSIONINFOA)&osvi)) {
-		if(osvi.dwPlatformId != VER_PLATFORM_WIN32_NT) {
-			return(false);
-		} else if(osvi.dwMajorVersion > dwMajorVersion) {
-			return(true);
-		} else if(osvi.dwMajorVersion < dwMajorVersion) {
-			return(false);
-		} else if(osvi.dwMinorVersion > dwMinorVersion) {
-			return(true);
-		} else if(osvi.dwMinorVersion < dwMinorVersion) {
-			return(false);
+	// Windows NT 3.1 fallback (GetVersionExA does not exist)
+	DWORD dwVer = GetVersion();
+	if((dwVer & 0x80000000) == 0) { // Windows NT
+		DWORD major = (DWORD)(LOBYTE(LOWORD(dwVer)));
+		DWORD minor = (DWORD)(HIBYTE(LOWORD(dwVer)));
+		if(major > dwMajorVersion || (major == dwMajorVersion && minor >= dwMinorVersion)) {
+			bResult = TRUE;
 		}
-		// FIXME: check wServicePackMajor and wServicePackMinor :-(
-		return(true);
 	}
-	return(false);
+	return(bResult);
 }
 
 HWND get_console_window_handle()
 {
 	static HWND hwndFound = 0;
 	
+	if(hwndFound == 0 && is_win2k_or_later) {
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
+		if(hLibrary) {
+			typedef HWND (WINAPI* GetConsoleWindowFunction)(VOID);
+			GetConsoleWindowFunction lpfnGetConsoleWindow = reinterpret_cast<GetConsoleWindowFunction>(::GetProcAddress(hLibrary, "GetConsoleWindow"));
+			if(lpfnGetConsoleWindow) {
+				hwndFound = lpfnGetConsoleWindow();
+			}
+		}
+	}
 	if(hwndFound == 0) {
 		// https://support.microsoft.com/en-us/help/124103/how-to-obtain-a-console-window-handle-hwnd
-		char pszNewWindowTitle[1024];
-		char pszOldWindowTitle[1024];
+		wchar_t wcNewWindowTitle[1024];
+		wchar_t wcOldWindowTitle[1024];
 		
-		GetConsoleTitleA(pszOldWindowTitle, 1024);
-		wsprintfA(pszNewWindowTitle, "%u/%u", timeGetTime(), GetCurrentProcessId());
-		SetConsoleTitleA(pszNewWindowTitle);
-		Sleep(100);
-		hwndFound = FindWindowA(NULL, pszNewWindowTitle);
-		SetConsoleTitleA(pszOldWindowTitle);
+		if(!GetConsoleTitleW(wcOldWindowTitle, 1024)) {
+			wcOldWindowTitle[0] = L'\0';
+		}
+		wsprintfW(wcNewWindowTitle, L"%u/%u", timeGetTime(), GetCurrentProcessId());
+		if(SetConsoleTitleW(wcNewWindowTitle)) {
+			for(int i = 0; i < 10 && hwndFound == 0; i++) {
+				Sleep(10);
+				hwndFound = FindWindowW(L"ConsoleWindowClass", wcNewWindowTitle);
+			}
+			if(wcOldWindowTitle[0]) {
+				SetConsoleTitleW(wcOldWindowTitle);
+			}
+		}
 	}
 	return hwndFound;
 }
@@ -4138,7 +4148,7 @@ bool get_console_font_info(CONSOLE_FONT_INFOEX *fi)
 	set_default_console_font_info(fi);
 	
 	if(is_vista_or_later) {
-		HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
 		if(hLibrary) {
 			typedef BOOL (WINAPI* GetCurrentConsoleFontExFunction)(HANDLE, BOOL, PCONSOLE_FONT_INFOEX);
 			GetCurrentConsoleFontExFunction lpfnGetCurrentConsoleFontEx = reinterpret_cast<GetCurrentConsoleFontExFunction>(::GetProcAddress(hLibrary, "GetCurrentConsoleFontEx"));
@@ -4159,10 +4169,9 @@ bool get_console_font_info(CONSOLE_FONT_INFOEX *fi)
 					result = true;
 				}
 			}
-			FreeLibrary(hLibrary);
 		}
 	} else if(is_winxp_or_later) {
-		HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
 		if(hLibrary) {
 			typedef BOOL (WINAPI* GetCurrentConsoleFontFunction)(HANDLE, BOOL, PCONSOLE_FONT_INFO);
 			GetCurrentConsoleFontFunction lpfnGetCurrentConsoleFont = reinterpret_cast<GetCurrentConsoleFontFunction>(::GetProcAddress(hLibrary, "GetCurrentConsoleFont"));
@@ -4175,7 +4184,6 @@ bool get_console_font_info(CONSOLE_FONT_INFOEX *fi)
 					result = true;
 				}
 			}
-			FreeLibrary(hLibrary);
 		}
 	}
 	if(!result) {
@@ -4196,7 +4204,7 @@ bool set_console_font_info(CONSOLE_FONT_INFOEX *fi)
 {
 	// http://d.hatena.ne.jp/aharisu/20090427/1240852598
 	bool result = false;
-	HMODULE hLibrary = LoadLibraryA("Kernel32.dll");
+	HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
 	
 	if(hLibrary) {
 		if(is_vista_or_later) {
@@ -4269,7 +4277,6 @@ bool set_console_font_info(CONSOLE_FONT_INFOEX *fi)
 				}
 			}
 		}
-		FreeLibrary(hLibrary);
 	}
 	restore_console_font = true;
 	return(result);
@@ -4316,19 +4323,9 @@ bool is_cursor_blink_off()
 
 void hit_key(BYTE bVirtualKey)
 {
-	HMODULE hLibrary = LoadLibraryA("User32.dll");
-	if(hLibrary) {
-		typedef UINT (WINAPI* MapVirtualKeyFunction)(UINT, UINT);
-		typedef void (WINAPI* KeybdEventFunction)(BYTE, BYTE, DWORD, ULONG_PTR);
-		MapVirtualKeyFunction lpfnMapVirtualKey = reinterpret_cast<MapVirtualKeyFunction>(::GetProcAddress(hLibrary, "MapVirtualKeyA"));
-		KeybdEventFunction lpfnKeybdEvent = reinterpret_cast<KeybdEventFunction>(::GetProcAddress(hLibrary, "keybd_event"));
-		if(lpfnMapVirtualKey && lpfnKeybdEvent) {
-			BYTE bScanCode = lpfnMapVirtualKey(bVirtualKey, 0);
-			lpfnKeybdEvent(bVirtualKey, bScanCode, 0, 0);
-			lpfnKeybdEvent(bVirtualKey, bScanCode, KEYEVENTF_KEYUP, 0);
-		}
-		FreeLibrary(hLibrary);
-	}
+	BYTE bScanCode = MapVirtualKey(bVirtualKey, 0);
+	keybd_event(bVirtualKey, bScanCode, 0, 0);
+	keybd_event(bVirtualKey, bScanCode, KEYEVENTF_KEYUP, 0);
 }
 
 BOOL get_ime_open_status()
@@ -4374,54 +4371,89 @@ void set_ime_conversion_mode(DWORD value)
 
 void get_sio_port_numbers()
 {
-	SP_DEVINFO_DATA DeviceInfoData = {sizeof(SP_DEVINFO_DATA)};
-	HDEVINFO hDevInfo = 0;
-	HKEY hKey = 0;
+	HMODULE hLibrary = LoadLibraryA("Setupapi.dll");
+	if(hLibrary) {
+		typedef HDEVINFO (WINAPI* SetupDiGetClassDevsAFunction)(CONST GUID*, PCSTR, HWND, DWORD);
+		typedef BOOL (WINAPI* SetupDiEnumDeviceInfoFunction)(HDEVINFO, DWORD, PSP_DEVINFO_DATA);
+		typedef HKEY (WINAPI* SetupDiOpenDevRegKeyFunction)(HDEVINFO, PSP_DEVINFO_DATA, DWORD, DWORD, DWORD, REGSAM);
+		typedef BOOL (WINAPI* SetupDiDestroyDeviceInfoListFunction)(HDEVINFO);
+		
+		SetupDiGetClassDevsAFunction lpfnSetupDiGetClassDevsA = reinterpret_cast<SetupDiGetClassDevsAFunction>(::GetProcAddress(hLibrary, "SetupDiGetClassDevsA"));
+		SetupDiEnumDeviceInfoFunction lpfnSetupDiEnumDeviceInfo = reinterpret_cast<SetupDiEnumDeviceInfoFunction>(::GetProcAddress(hLibrary, "SetupDiEnumDeviceInfo"));
+		SetupDiOpenDevRegKeyFunction lpfnSetupDiOpenDevRegKey = reinterpret_cast<SetupDiOpenDevRegKeyFunction>(::GetProcAddress(hLibrary, "SetupDiOpenDevRegKey"));
+		SetupDiDestroyDeviceInfoListFunction lpfnSetupDiDestroyDeviceInfoList = reinterpret_cast<SetupDiDestroyDeviceInfoListFunction>(::GetProcAddress(hLibrary, "SetupDiDestroyDeviceInfoList"));
+		
+		if(lpfnSetupDiGetClassDevsA && lpfnSetupDiEnumDeviceInfo && lpfnSetupDiOpenDevRegKey) {
+			SP_DEVINFO_DATA DeviceInfoData = {sizeof(SP_DEVINFO_DATA)};
+			HDEVINFO hDevInfo = 0;
+			HKEY hKey = 0;
 #ifdef _MSC_VC6
-	GUID GUID_DEVINTERFACE_COMPORT;
-	GUID_DEVINTERFACE_COMPORT.Data1 = 0x86e0d1e0L;
-	GUID_DEVINTERFACE_COMPORT.Data2 = 0x8089;
-	GUID_DEVINTERFACE_COMPORT.Data3 = 0x11d0;
-	GUID_DEVINTERFACE_COMPORT.Data4[0] = 0x9c;
-	GUID_DEVINTERFACE_COMPORT.Data4[1] = 0xe4;
-	GUID_DEVINTERFACE_COMPORT.Data4[2] = 0x08;
-	GUID_DEVINTERFACE_COMPORT.Data4[3] = 0x00;
-	GUID_DEVINTERFACE_COMPORT.Data4[4] = 0x3e;
-	GUID_DEVINTERFACE_COMPORT.Data4[5] = 0x30;
-	GUID_DEVINTERFACE_COMPORT.Data4[6] = 0x1f;
-	GUID_DEVINTERFACE_COMPORT.Data4[7] = 0x73;
+			GUID GUID_DEVINTERFACE_COMPORT = {0x86e0d1e0L, 0x8089, 0x11d0, {0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73}};
 #endif
-	if((hDevInfo = SetupDiGetClassDevsA(&GUID_DEVINTERFACE_COMPORT, NULL, NULL, (DIGCF_PRESENT | DIGCF_DEVICEINTERFACE))) != 0) {
-		for(int i = 0; SetupDiEnumDeviceInfo(hDevInfo, i, &DeviceInfoData); i++) {
-			if((hKey = SetupDiOpenDevRegKey(hDevInfo, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE)) != INVALID_HANDLE_VALUE) {
-				char chData[256];
-				DWORD dwType = 0;
-				DWORD dwSize = sizeof(chData);
-				int port_number = 0;
-				
-				if(RegQueryValueExA(hKey, "PortName", NULL, &dwType, (BYTE *)chData, &dwSize) == ERROR_SUCCESS) {
-					if(_strnicmp(chData, "COM", 3) == 0) {
-						port_number = atoi(chData + 3);
+			if((hDevInfo = lpfnSetupDiGetClassDevsA(&GUID_DEVINTERFACE_COMPORT, NULL, NULL, (DIGCF_PRESENT | DIGCF_DEVICEINTERFACE))) != INVALID_HANDLE_VALUE && hDevInfo != 0) {
+				for(int i = 0; lpfnSetupDiEnumDeviceInfo(hDevInfo, i, &DeviceInfoData); i++) {
+					if((hKey = lpfnSetupDiOpenDevRegKey(hDevInfo, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE)) != INVALID_HANDLE_VALUE) {
+						char chData[256];
+						DWORD dwType = 0;
+						DWORD dwSize = sizeof(chData);
+						int port_number = 0;
+						
+						if(RegQueryValueExA(hKey, "PortName", NULL, &dwType, (BYTE *)chData, &dwSize) == ERROR_SUCCESS) {
+							if(_strnicmp(chData, "COM", 3) == 0) {
+								port_number = atoi(chData + 3);
+							}
+						}
+						RegCloseKey(hKey);
+						
+						if(port_number != 0 &&
+						   sio_port_number[0] != port_number && sio_port_number[1] != port_number &&
+						   sio_port_number[2] != port_number && sio_port_number[3] != port_number) {
+							for(int j = 0; j < 4; j++) {
+								if(sio_port_number[j] == 0) {
+									sio_port_number[j] = port_number;
+									break;
+								}
+							}
+						}
+						if(sio_port_number[0] != 0 && sio_port_number[1] != 0 && sio_port_number[2] != 0 && sio_port_number[3] != 0) {
+							break;
+						}
 					}
 				}
-				RegCloseKey(hKey);
-				
-				if(sio_port_number[0] == port_number || sio_port_number[1] == port_number || sio_port_number[2] == port_number || sio_port_number[3] == port_number) {
-					continue;
+				if(lpfnSetupDiDestroyDeviceInfoList) {
+					lpfnSetupDiDestroyDeviceInfoList(hDevInfo);
 				}
-				if(sio_port_number[0] == 0) {
-					sio_port_number[0] = port_number;
-				} else if(sio_port_number[1] == 0) {
-					sio_port_number[1] = port_number;
-				} else if(sio_port_number[2] == 0) {
-					sio_port_number[2] = port_number;
-				} else if(sio_port_number[3] == 0) {
-					sio_port_number[3] = port_number;
+			}
+		}
+		FreeLibrary(hLibrary);
+	} else {
+		// Fallback for Windows NT 3.x (without Setupapi.dll)
+		HKEY hKey = 0;
+		if(RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+			for(DWORD i = 0; ; i++) {
+				char valName[256], chData[256];
+				DWORD valNameSize = sizeof(valName), dataSize = sizeof(chData), dwType = 0;
+				if(RegEnumValueA(hKey, i, valName, &valNameSize, NULL, &dwType, (BYTE *)chData, &dataSize) != ERROR_SUCCESS) {
+					break;
+				}
+				if(dwType == REG_SZ && _strnicmp(chData, "COM", 3) == 0) {
+					int port_number = atoi(chData + 3);
+					if(port_number != 0 &&
+					   sio_port_number[0] != port_number && sio_port_number[1] != port_number &&
+					   sio_port_number[2] != port_number && sio_port_number[3] != port_number) {
+						for(int j = 0; j < 4; j++) {
+							if(sio_port_number[j] == 0) {
+								sio_port_number[j] = port_number;
+								break;
+							}
+						}
+					}
 				}
 				if(sio_port_number[0] != 0 && sio_port_number[1] != 0 && sio_port_number[2] != 0 && sio_port_number[3] != 0) {
 					break;
 				}
 			}
+			RegCloseKey(hKey);
 		}
 	}
 }
@@ -4442,7 +4474,7 @@ int main(int argc, char *argv[], char *envp[])
 	MyIsWow64Process(GetCurrentProcess(), &is_windows_x64);
 #endif
 	
-	use_service_thread = use_vram_thread = is_nt_40_or_later;
+	use_service_thread = use_vram_thread = is_win2k_or_later;
 	
 #ifdef USE_ACTIVE_CP_TO_FILE_APIS
 	uCodePageOEM = GetOEMCP();
@@ -5028,11 +5060,16 @@ int main(int argc, char *argv[], char *envp[])
 	CONSOLE_SCREEN_BUFFER_INFO csbi;
 	CONSOLE_CURSOR_INFO ci;
 	CONSOLE_FONT_INFOEX fi;
+	wchar_t wcWindowTitle[1024];
 	
+	if(!GetConsoleTitleW(wcWindowTitle, 1024)) {
+		wcWindowTitle[0] = L'\0';
+	}
 	GetConsoleMode(hConIn, &dwConsoleMode);
 	SetFileApisToOEM();
-	SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
-	
+	if(is_win2k_or_later) {
+		SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+	}
 	if(use_service_thread) {
 		InitializeCriticalSection(&input_crit_sect);
 		InitializeCriticalSection(&key_buf_crit_sect);
@@ -5192,7 +5229,7 @@ int main(int argc, char *argv[], char *envp[])
 				SetConsoleCursorInfo(hConOut, &ci);
 			}
 		}
-		if(dwConsoleMode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE)) {
+		if(is_win2k_or_later && (dwConsoleMode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE))) {
 			SetConsoleMode(hConIn, dwConsoleMode | ENABLE_EXTENDED_FLAGS);
 		} else {
 			SetConsoleMode(hConIn, dwConsoleMode);
@@ -5221,6 +5258,9 @@ int main(int argc, char *argv[], char *envp[])
 	CloseHandle(hConIn);
 	if(!is_win2k_or_later) {
 		SetErrorMode(old_error_mode);
+	}
+	if(wcWindowTitle[0]) {
+		SetConsoleTitleW(wcWindowTitle);
 	}
 #ifdef _DEBUG
 	_CrtDumpMemoryLeaks();
@@ -5860,8 +5900,22 @@ void msdos_dummy_routine_init()
 	mem[DUMMY_TOP + DUMMY_INT_29H + 2] = 0xcb; // retf
 #define DUMMY_INT_29H_SIZE 3
 	
+	// VTD VxD API routine
+#define DUMMY_VXD_VTD (DUMMY_INT_29H + DUMMY_INT_29H_SIZE)
+	mem[DUMMY_TOP + DUMMY_VXD_VTD + 0] = 0xcd; // int 4dh (dummy)
+	mem[DUMMY_TOP + DUMMY_VXD_VTD + 1] = 0x4d;
+	mem[DUMMY_TOP + DUMMY_VXD_VTD + 2] = 0xcb; // retf
+#define DUMMY_VXD_VTD_SIZE 3
+
+	// SHELL VxD API routine
+#define DUMMY_VXD_SHELL (DUMMY_VXD_VTD + DUMMY_VXD_VTD_SIZE)
+	mem[DUMMY_TOP + DUMMY_VXD_SHELL + 0] = 0xcd; // int 4dh (dummy)
+	mem[DUMMY_TOP + DUMMY_VXD_SHELL + 1] = 0x4d;
+	mem[DUMMY_TOP + DUMMY_VXD_SHELL + 2] = 0xcb; // retf
+#define DUMMY_VXD_SHELL_SIZE 3
+	
 #if defined(_MSC_VER) && (_MSC_VER >= 1600)
-	static_assert((DUMMY_INT_29H + DUMMY_INT_29H_SIZE) <= DUMMY_SIZE, "DUMMY_SIZE not enough!");
+	static_assert((DUMMY_VXD_SHELL + DUMMY_VXD_SHELL_SIZE) <= DUMMY_SIZE, "DUMMY_SIZE not enough!");
 #endif
 }
 
@@ -7150,7 +7204,7 @@ int msdos_open(const char *path, int oflag, UINT8 dos_mode = 0x40)
 	DWORD access = 0;
 	switch(oflag & (_O_RDONLY | _O_WRONLY | _O_RDWR)) {
 	case _O_RDONLY:
-		access = GENERIC_READ | FILE_WRITE_ATTRIBUTES;
+		access = GENERIC_READ;
 		break;
 	case _O_WRONLY:
 		access = GENERIC_WRITE;
@@ -7217,16 +7271,8 @@ int msdos_open(const char *path, int oflag, UINT8 dos_mode = 0x40)
 			break;
 		}
 		if(retry < sharing_retry_count) {
-//			Sleep(sharing_retry_delay);
-			Sleep((DWORD)sharing_retry_delay * 10 + (retry * 5));
+			Sleep((DWORD)sharing_retry_delay * 55);
 		}
-	}
-	if(h == INVALID_HANDLE_VALUE && (access & FILE_WRITE_ATTRIBUTES)) {
-		// FILE_WRITE_ATTRIBUTES may not be granted for standard users.
-		// Retry without FILE_WRITE_ATTRIBUTES.
-		access &= ~FILE_WRITE_ATTRIBUTES;
-		h = MyCreateFileA(path, access, share_mode, &sa, disposition,
-			FILE_ATTRIBUTE_NORMAL, NULL);
 	}
 	if(h == INVALID_HANDLE_VALUE) {
 		_doserrno = msdos_error_code(GetLastError());
@@ -7327,6 +7373,128 @@ UINT16 msdos_device_info(const char *path)
 	}
 }
 
+void msdos_ensure_file_id(int fd)
+{
+	if(!file_handler[fd].file_id_checked) {
+		file_handler[fd].file_id_checked = true;
+		file_handler[fd].has_file_id = false;
+		
+		if(!file_handler[fd].atty && !(file_handler[fd].info & 0x8000)) {
+			HANDLE hFile = (HANDLE)_get_osfhandle(fd);
+			BY_HANDLE_FILE_INFORMATION bhfi;
+			
+			if(hFile != INVALID_HANDLE_VALUE && GetFileInformationByHandle(hFile, &bhfi)) {
+				if(bhfi.nFileIndexHigh != 0 || bhfi.nFileIndexLow != 0) {
+					file_handler[fd].has_file_id = true;
+					file_handler[fd].volume_serial = bhfi.dwVolumeSerialNumber;
+					file_handler[fd].file_index_high = bhfi.nFileIndexHigh;
+					file_handler[fd].file_index_low = bhfi.nFileIndexLow;
+				}
+			}
+		}
+	}
+}
+
+bool msdos_file_lock_overlapped(int fd, DWORD offset, DWORD length)
+{
+	if(length == 0) {
+		return false;
+	}
+	UINT64 start1 = (UINT64)offset;
+	UINT64 end1 = start1 + (UINT64)length - 1;
+	const char *target_path = file_handler[fd].path;
+	char target_short_path[MAX_PATH] = {0};
+	
+	for(int i = 0; i < MAX_FILE_LOCKS; i++) {
+		if(file_locks[i].used && file_locks[i].length > 0) {
+			int lock_fd = file_locks[i].fd;
+			bool same_file = (lock_fd == fd);
+			
+			if(!same_file && lock_fd >= 0 && lock_fd < MAX_FILES && file_handler[lock_fd].valid) {
+				msdos_ensure_file_id(fd);
+				msdos_ensure_file_id(lock_fd);
+				
+				if(file_handler[fd].has_file_id && file_handler[lock_fd].has_file_id) {
+					if(file_handler[fd].volume_serial == file_handler[lock_fd].volume_serial &&
+					   file_handler[fd].file_index_high == file_handler[lock_fd].file_index_high &&
+					   file_handler[fd].file_index_low == file_handler[lock_fd].file_index_low) {
+						same_file = true;
+					}
+				} else if(target_path[0] != '\0' && file_handler[lock_fd].path[0] != '\0') {
+					if(_stricmp(file_handler[lock_fd].path, target_path) == 0) {
+						same_file = true;
+					} else {
+						if(target_short_path[0] == '\0') {
+							my_strcpy_s(target_short_path, sizeof(target_short_path), msdos_short_path(target_path));
+						}
+						if(_stricmp(msdos_short_path(file_handler[lock_fd].path), target_short_path) == 0) {
+							same_file = true;
+						}
+					}
+				}
+			}
+			if(same_file) {
+				UINT64 start2 = (UINT64)file_locks[i].offset;
+				UINT64 end2 = start2 + (UINT64)file_locks[i].length - 1;
+				if(start1 <= end2 && start2 <= end1) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+bool msdos_file_locked(int fd, unsigned int count)
+{
+	if(count == 0) {
+		return true;
+	}
+	if(!(fd >= 0 && fd < MAX_FILES && file_handler[fd].valid && !file_handler[fd].atty && !(file_handler[fd].info & 0x8000))) {
+		return true;
+	}
+	long pos = _tell(fd);
+	if(pos < 0) {
+		return true;
+	}
+	for(int retry = 0; retry <= sharing_retry_count; retry++) {
+		if(!msdos_file_lock_overlapped(fd, (DWORD)pos, (DWORD)count)) {
+			return true;
+		}
+		if(retry < sharing_retry_count) {
+			Sleep((DWORD)sharing_retry_delay * 55);
+		}
+	}
+	_doserrno = ERROR_LOCK_VIOLATION; // 0x21 (33)
+	return false;
+}
+
+bool msdos_file_lock_add(int fd, UINT16 psp, DWORD offset, DWORD length)
+{
+	for(int i = 0; i < MAX_FILE_LOCKS; i++) {
+		if(!file_locks[i].used) {
+			file_locks[i].used   = true;
+			file_locks[i].fd     = fd;
+			file_locks[i].psp    = psp;
+			file_locks[i].offset = offset;
+			file_locks[i].length = length;
+			return true;
+		}
+	}
+	return false;
+}
+
+int msdos_file_lock_find(int fd, UINT16 psp, DWORD offset, DWORD length)
+{
+	for(int i = 0; i < MAX_FILE_LOCKS; i++) {
+		if(file_locks[i].used && file_locks[i].fd == fd && file_locks[i].psp == psp &&
+		   file_locks[i].offset == offset && file_locks[i].length == length) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 void msdos_file_handler_open(int fd, const char *path, int atty, int mode, UINT16 info, UINT16 psp_seg, int sio_port = 0, int lpt_port = 0)
 {
 	static int id = 0;
@@ -7352,11 +7520,11 @@ void msdos_file_handler_open(int fd, const char *path, int atty, int mode, UINT1
 	file_handler[fd].id = id++;	// dummy id for int 21h ax=71a6h
 	file_handler[fd].atty = (sio_port == 0 && lpt_port == 0) ? atty : 0;
 	file_handler[fd].mode = mode;
-	file_handler[fd].lock_count = 0;
 	file_handler[fd].info = info;
 	file_handler[fd].psp = psp_seg;
 	file_handler[fd].sio_port = sio_port;
 	file_handler[fd].lpt_port = lpt_port;
+	file_handler[fd].file_id_checked = false;
 	
 	// init system file table
 	sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
@@ -7411,11 +7579,15 @@ void msdos_file_handler_dup(int dst, int src, UINT16 psp_seg)
 	file_handler[dst].id = file_handler[src].id;
 	file_handler[dst].atty = file_handler[src].atty;
 	file_handler[dst].mode = file_handler[src].mode;
-	file_handler[dst].lock_count = file_handler[src].lock_count;
 	file_handler[dst].info = file_handler[src].info;
 	file_handler[dst].psp = psp_seg;
 	file_handler[dst].sio_port = file_handler[src].sio_port;
 	file_handler[dst].lpt_port = file_handler[src].lpt_port;
+	file_handler[dst].file_id_checked = file_handler[src].file_id_checked;
+	file_handler[dst].has_file_id = file_handler[src].has_file_id;
+	file_handler[dst].volume_serial = file_handler[src].volume_serial;
+	file_handler[dst].file_index_high = file_handler[src].file_index_high;
+	file_handler[dst].file_index_low = file_handler[src].file_index_low;
 	
 	sft_t *sft_src = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * src);
 	sft_t *sft_dst = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * dst);
@@ -7436,6 +7608,15 @@ int msdos_file_handler_close(int fd)
 		file_handler[fd].valid--;
 	}
 	if(!file_handler[fd].valid) {
+		HANDLE hFile = (HANDLE)_get_osfhandle(fd);
+		for(int i = 0; i < MAX_FILE_LOCKS; i++) {
+			if(file_locks[i].used && file_locks[i].fd == fd) {
+				if(hFile != INVALID_HANDLE_VALUE) {
+					UnlockFile(hFile, file_locks[i].offset, 0, file_locks[i].length, 0);
+				}
+				file_locks[i].used = false;
+			}
+		}
 		sft_t *sft = (sft_t *)(mem + SFT_TOP + 6 + sizeof(sft_t) * fd);
 		memset(sft, 0, sizeof(sft_t));
 	}
@@ -7573,6 +7754,9 @@ int msdos_read(process_t *process, int fd, void *buffer, unsigned int count)
 			sio_write(file_handler[fd].sio_port - 1, 3, selector);
 		}
 		return(read);
+	}
+	if(!msdos_file_locked(fd, count)) {
+		return(-1);
 	}
 	return(_read(fd, buffer, count));
 }
@@ -7874,6 +8058,9 @@ int msdos_write(int fd, const void *buffer, unsigned int count)
 	}
 	if(use_vram_thread) {
 		vram_flush();
+	}
+	if(!msdos_file_locked(fd, count)) {
+		return(-1);
 	}
 	return(_write(fd, buffer, count));
 }
@@ -10414,7 +10601,7 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 			if(msdos_is_device_path(pipe_stderr_path)) {
 				fd = msdos_open_device(pipe_stderr_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
 			} else {
-				fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+				fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
 			}
 			if(fd != -1) {
 				msdos_file_handler_open(fd, pipe_stderr_path, _isatty(fd), 1, msdos_device_info(pipe_stderr_path), current_psp, sio_port, lpt_port);
@@ -10436,7 +10623,14 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		
 		*(UINT16 *)(mem + (ss << 4) + sp) = 0;
 		CPU_JMP_FAR(cs, ip);
-		MySetConsoleTitleA(process->module_path);
+		
+		char module_path[MAX_PATH];
+		my_strcpy_s(module_path, sizeof(module_path), process->module_path);
+		char *slash = my_strrchr(module_path, '\\');
+		if(slash) {
+			my_strupr(slash + 1);
+		}
+		MySetConsoleTitleA(module_path);
 		
 #ifdef SUPPORT_VDD
 		for(int i = 0; i < 5; i++) {
@@ -10532,6 +10726,15 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 				msdos_psp_set_file_table(i, 0x0ff, psp_seg); // FIXME: consider duplicated file handles
 			}
 		}
+		for(int i = 0; i < MAX_FILE_LOCKS; i++) {
+			if(file_locks[i].used && file_locks[i].psp == psp_seg) {
+				HANDLE hFile = (HANDLE)_get_osfhandle(file_locks[i].fd);
+				if(hFile != INVALID_HANDLE_VALUE) {
+					UnlockFile(hFile, file_locks[i].offset, 0, file_locks[i].length, 0);
+				}
+				file_locks[i].used = false;
+			}
+		}
 		msdos_dta_info_free(psp_seg);
 	}
 	msdos_stdio_reopen();
@@ -10549,6 +10752,15 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 		}
 	}
 #endif
+	if((current_process = msdos_process_info_get(current_psp, false)) != NULL) {
+		char module_path[MAX_PATH];
+		my_strcpy_s(module_path, sizeof(module_path), current_process->module_path);
+		char *slash = my_strrchr(module_path, '\\');
+		if(slash) {
+			my_strupr(slash + 1);
+		}
+		MySetConsoleTitleA(module_path);
+	}
 }
 
 // drive
@@ -13418,7 +13630,7 @@ inline void pcbios_int_15h_c2h()
 	switch(CPU_AL) {
 	case 0x00:
 		if(CPU_BH == 0x00) {
-			if(dwConsoleMode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE)) {
+			if(is_win2k_or_later && (dwConsoleMode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE))) {
 				SetConsoleMode(hConIn, dwConsoleMode | ENABLE_EXTENDED_FLAGS);
 			} else {
 				SetConsoleMode(hConIn, dwConsoleMode);
@@ -13427,7 +13639,11 @@ inline void pcbios_int_15h_c2h()
 			mouse.enabled_ps2 = false;
 			CPU_AH = 0x00; // successful
 		} else if(CPU_BH == 0x01) {
-			SetConsoleMode(hConIn, (dwConsoleMode | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS) & ~ENABLE_QUICK_EDIT_MODE);
+			if(is_win2k_or_later) {
+				SetConsoleMode(hConIn, (dwConsoleMode | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS) & ~ENABLE_QUICK_EDIT_MODE);
+			} else {
+				SetConsoleMode(hConIn, (dwConsoleMode & 0x001f) | ENABLE_MOUSE_INPUT);
+			}
 			pic[1].imr &= ~0x10; // enable IRQ 12
 			mouse.enabled_ps2 = true;
 			CPU_AH = 0x00; // successful
@@ -13440,7 +13656,7 @@ inline void pcbios_int_15h_c2h()
 		CPU_BH = 0x00; // device id
 		CPU_BL = 0xaa; // mouse
 	case 0x05:
-		if(dwConsoleMode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE)) {
+		if(is_win2k_or_later && (dwConsoleMode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE))) {
 			SetConsoleMode(hConIn, dwConsoleMode | ENABLE_EXTENDED_FLAGS);
 		} else {
 			SetConsoleMode(hConIn, dwConsoleMode);
@@ -16348,6 +16564,12 @@ inline void msdos_int_21h_3fh()
 						while(count > 0) {
 							// Mr.cracyc's original code considered the page fault
 							int page_total = msdos_read(process, fd, mem + CPU_TRANS_PAGING_ADDR(addr), page_count);
+							if(page_total < 0) {
+								if(total == 0) {
+									total = -1;
+								}
+								break;
+							}
 							total += page_total;
 							if(page_total != page_count) {
 								break;
@@ -16356,10 +16578,23 @@ inline void msdos_int_21h_3fh()
 							count -= page_total;
 							page_count = min(count, 0x1000);
 						}
-						CPU_AX = total;
+						if(total < 0) {
+							CPU_AX = msdos_error_code(_doserrno);
+							CPU_SET_C_FLAG(1);
+						} else {
+							CPU_AX = total;
+						}
 					} else
 #endif
-					CPU_AX = msdos_read(process, fd, mem + CPU_DS_BASE + CPU_DX, CPU_CX);
+					{
+						int res = msdos_read(process, fd, mem + CPU_DS_BASE + CPU_DX, CPU_CX);
+						if(res < 0) {
+							CPU_AX = msdos_error_code(_doserrno);
+							CPU_SET_C_FLAG(1);
+						} else {
+							CPU_AX = res;
+						}
+					}
 				} else {
 					CPU_AX = 0;
 				}
@@ -16389,7 +16624,13 @@ inline void msdos_int_21h_40h()
 					}
 					CPU_AX = CPU_CX;
 				} else {
-					CPU_AX = msdos_write(fd, mem + CPU_DS_BASE + CPU_DX, CPU_CX);
+					int res = msdos_write(fd, mem + CPU_DS_BASE + CPU_DX, CPU_CX);
+					if(res < 0) {
+						CPU_AX = msdos_error_code(_doserrno);
+						CPU_SET_C_FLAG(1);
+					} else {
+						CPU_AX = res;
+					}
 				}
 			} else {
 				UINT32 pos = _tell(fd);
@@ -16401,7 +16642,11 @@ inline void msdos_int_21h_40h()
 				} else {
 					for(UINT32 i = size; i < pos; i++) {
 						UINT8 tmp = 0;
-						msdos_write(fd, &tmp, 1);
+						if(msdos_write(fd, &tmp, 1) < 0) {
+							CPU_AX = msdos_error_code(_doserrno);
+							CPU_SET_C_FLAG(1);
+							return;
+						}
 					}
 					_lseek(fd, pos, SEEK_SET);
 				}
@@ -16503,7 +16748,7 @@ inline void msdos_int_21h_43h(int lfn)
 				CloseHandle(hFile);
 				compressed_size = file_size; // temporary
 				
-				if(is_win2k_or_later && (hLibrary = LoadLibraryA("Kernel32.dll")) != NULL) {
+				if(is_win2k_or_later && (hLibrary = GetModuleHandleA("Kernel32.dll")) != NULL) {
 #ifdef USE_ACTIVE_CP_TO_FILE_APIS
 					WCHAR wcFilePath[1024];
 					UINT uCodePage = GetFileApisCP();
@@ -16522,7 +16767,6 @@ inline void msdos_int_21h_43h(int lfn)
 							error = GetLastError();
 						}
 					}
-					FreeLibrary(hLibrary);
 				}
 			} else {
 				compressed_size = INVALID_FILE_SIZE;
@@ -17607,10 +17851,6 @@ inline void msdos_int_21h_50h()
 
 inline void msdos_int_21h_51h()
 {
-	process_t *process = msdos_process_info_get(current_psp, false);
-	if(process) {
-		MySetConsoleTitleA(process->module_path);
-	}
 	CPU_BX = current_psp;
 }
 
@@ -17707,10 +17947,12 @@ inline void msdos_int_21h_57h()
 {
 	FILETIME time, local;
 	FILETIME *ctime, *atime, *mtime;
-	HANDLE hHandle;
+	process_t *process = msdos_process_info_get(current_psp);
+	int fd = msdos_psp_get_file_table(CPU_BX, current_psp);
+	HANDLE hHandle = INVALID_HANDLE_VALUE;
 	
-	if((hHandle = (HANDLE)_get_osfhandle(CPU_BX)) == INVALID_HANDLE_VALUE) {
-		CPU_AX = msdos_error_code(GetLastError());
+	if(!(fd < process->max_files && file_handler[fd].valid && (hHandle = (HANDLE)_get_osfhandle(fd)) != INVALID_HANDLE_VALUE)) {
+		CPU_AX = 0x06; // invalid handle
 		CPU_SET_C_FLAG(1);
 		return;
 	}
@@ -17742,8 +17984,25 @@ inline void msdos_int_21h_57h()
 		DosDateTimeToFileTime(CPU_DX, CPU_CX, &local);
 		LocalFileTimeToFileTime(&local, &time);
 		if(!SetFileTime(hHandle, ctime, atime, mtime)) {
-			CPU_AX = msdos_error_code(GetLastError());
-			CPU_SET_C_FLAG(1);
+			DWORD err = GetLastError();
+			BOOL updated = FALSE;
+			if(err == ERROR_ACCESS_DENIED && file_handler[fd].path[0] != '\0' && !(file_handler[fd].info & 0x8000)) {
+				HANDLE hTemp = MyCreateFileA(file_handler[fd].path, FILE_WRITE_ATTRIBUTES,
+					FILE_SHARE_READ | FILE_SHARE_WRITE | (is_nt_40_or_later ? FILE_SHARE_DELETE : 0),
+					NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+				if(hTemp != INVALID_HANDLE_VALUE) {
+					if(SetFileTime(hTemp, ctime, atime, mtime)) {
+						updated = TRUE;
+					} else {
+						err = GetLastError();
+					}
+					CloseHandle(hTemp);
+				}
+			}
+			if(!updated) {
+				CPU_AX = msdos_error_code(err);
+				CPU_SET_C_FLAG(1);
+			}
 		}
 	} else {
 		if(!GetFileTime(hHandle, ctime, atime, mtime)) {
@@ -17915,44 +18174,63 @@ inline void msdos_int_21h_5ch()
 	
 	if(fd < process->max_files && file_handler[fd].valid) {
 		if(CPU_AL == 0 || CPU_AL == 1) {
-			static const int modes[2] = {_LK_NBLCK, _LK_UNLCK};
-			UINT32 pos = _tell(fd);
-			UINT32 len = (CPU_SI << 16) | CPU_DI;
-			if(CPU_SI == 0xffff && CPU_DI == 0xffff) {
-				_lseek(fd, 0, SEEK_END);
-				len = _tell(fd) - ((CPU_CX << 16) | CPU_DX);
+			DWORD offset = ((DWORD)CPU_CX << 16) | (DWORD)CPU_DX;
+			DWORD length = ((DWORD)CPU_SI << 16) | (DWORD)CPU_DI;
+			if(length == 0) {
+				return;
 			}
-			_lseek(fd, (CPU_CX << 16) | CPU_DX, SEEK_SET);
+			HANDLE hFile = (HANDLE)_get_osfhandle(fd);
+			if(hFile == INVALID_HANDLE_VALUE) {
+				CPU_AX = 0x06; // invalid handle
+				CPU_SET_C_FLAG(1);
+				return;
+			}
+			BOOL res = FALSE;
+			DWORD err = 0;
 			
-			int res = -1;
-			int max_retries = (CPU_AL == 0) ? sharing_retry_count : 0;
-			for(int retry = 0; retry <= max_retries; retry++) {
-				res = _locking(fd, modes[CPU_AL], len);
-				if(res == 0) {
-					break;
+			if(CPU_AL == 0) {
+				if(msdos_file_lock_overlapped(fd, offset, length)) {
+					CPU_AX = 0x0021; // Lock violation (33)
+					CPU_SET_C_FLAG(1);
+					return;
 				}
-				if(_doserrno != ERROR_LOCK_VIOLATION && _doserrno != ERROR_SHARING_VIOLATION && errno != EACCES && errno != EDEADLOCK) {
-					break;
+				for(int retry = 0; retry <= sharing_retry_count; retry++) {
+					if((res = LockFile(hFile, offset, 0, length, 0)) != 0) {
+						break;
+					}
+					err = GetLastError();
+					if(err != ERROR_LOCK_VIOLATION && err != ERROR_SHARING_VIOLATION) {
+						break;
+					}
+					if(retry < sharing_retry_count) {
+						Sleep((DWORD)sharing_retry_delay * 55);
+					}
 				}
-				if(retry < max_retries) {
-//					Sleep(sharing_retry_delay);
-					Sleep((DWORD)sharing_retry_delay * 10 + (retry * 5));
-				}
-			}
-			if(res == 0) {
-				if(CPU_AL == 0) {
-					file_handler[fd].lock_count++;
-				} else if(file_handler[fd].lock_count > 0) {
-					file_handler[fd].lock_count--;
+				if(res) {
+					if(!msdos_file_lock_add(fd, current_psp, offset, length)) {
+						UnlockFile(hFile, offset, 0, length, 0);
+						CPU_AX = 0x0024; // Sharing buffer exceeded (36)
+						CPU_SET_C_FLAG(1);
+					}
+				} else {
+					CPU_AX = (err != 0) ? msdos_error_code(err) : 0x0021;
+					CPU_SET_C_FLAG(1);
 				}
 			} else {
-				DWORD win_err = GetLastError();
-				CPU_AX = (win_err != 0) ? msdos_error_code(win_err) : 0x0021; // Lock violation (33)
-				CPU_SET_C_FLAG(1);
+				int lock_idx = msdos_file_lock_find(fd, current_psp, offset, length);
+				if(lock_idx == -1) {
+					CPU_AX = 0x0021; // Lock violation (33)
+					CPU_SET_C_FLAG(1);
+					return;
+				}
+				if(UnlockFile(hFile, offset, 0, length, 0)) {
+					file_locks[lock_idx].used = false;
+				} else {
+					err = GetLastError();
+					CPU_AX = (err == ERROR_NOT_LOCKED || err == 0) ? 0x0021 : msdos_error_code(err);
+					CPU_SET_C_FLAG(1);
+				}
 			}
-			_lseek(fd, pos, SEEK_SET);
-			
-			// some seconds may be passed in _locking()
 			REQUEST_HARDWRE_UPDATE();
 		} else {
 			CPU_AX = 0x01;
@@ -18007,8 +18285,90 @@ inline void msdos_int_21h_5dh()
 			CPU_SET_C_FLAG(1);
 		}
 		break;
-//	case 0x02: // DOS 3.1+ internal - SHARE.EXE - Close File By Name
-//	case 0x03: // DOS 3.1+ internal - SHARE.EXE - Close All Files For Given Computer
+	case 0x02: // DOS 3.1+ internal - SHARE.EXE - Close File By Name
+		{
+			UINT32 dpl_addr = CPU_DS_BASE + CPU_DX;
+			UINT16 target_si  = *(UINT16 *)(mem + dpl_addr + 0x08); // DPL.SI
+			UINT16 target_ds  = *(UINT16 *)(mem + dpl_addr + 0x0c); // DPL.DS
+			const char *raw_name = (const char *)(mem + ((UINT32)target_ds << 4) + target_si);
+			char target_path[MAX_PATH];
+			bool found = false;
+			
+			if(MyGetFullPathNameA(raw_name, MAX_PATH, target_path, NULL) == 0) {
+				my_strcpy_s(target_path, sizeof(target_path), raw_name);
+			}
+			for(int i = 0; i < MAX_FILES; i++) {
+				if(file_handler[i].valid && !file_handler[i].atty && !(file_handler[i].info & 0x8000)) {
+					if(_stricmp(file_handler[i].path, target_path) == 0) {
+						found = true;
+						UINT16 owner_psp = file_handler[i].psp;
+						if(!msdos_file_handler_close(i)) {
+							_close(i);
+						}
+						for(int p = 0; p < MAX_PROCESS; p++) {
+							if(process_table[p].psp != 0) {
+								for(int h = 0; h < process_table[p].max_files; h++) {
+									if(msdos_psp_get_file_table(h, process_table[p].psp) == i) {
+										msdos_psp_set_file_table(h, 0xff, process_table[p].psp);
+									}
+								}
+							}
+						}
+						if(owner_psp != 0) {
+							for(int h = 0; h < 20; h++) {
+								if(msdos_psp_get_file_table(h, owner_psp) == i) {
+									msdos_psp_set_file_table(h, 0xff, owner_psp);
+								}
+							}
+						}
+					}
+				}
+			}
+			if(found) {
+				msdos_stdio_reopen();
+			} else {
+				CPU_AX = 0x02; // file not found
+				CPU_SET_C_FLAG(1);
+			}
+		}
+		break;
+	case 0x03: // DOS 3.1+ internal - SHARE.EXE - Close All Files For Given Computer
+		{
+			UINT32 dpl_addr = CPU_DS_BASE + CPU_DX;
+			UINT16 computer_id = *(UINT16 *)(mem + dpl_addr + 0x12); // DPL.ID
+			
+			if(computer_id == 0x0000) {
+				for(int i = 0; i < MAX_FILES; i++) {
+					if(file_handler[i].valid) {
+						UINT16 owner_psp = file_handler[i].psp;
+						if(!msdos_file_handler_close(i)) {
+							_close(i);
+						}
+						for(int p = 0; p < MAX_PROCESS; p++) {
+							if(process_table[p].psp != 0) {
+								for(int h = 0; h < process_table[p].max_files; h++) {
+									if(msdos_psp_get_file_table(h, process_table[p].psp) == i) {
+										msdos_psp_set_file_table(h, 0xff, process_table[p].psp);
+									}
+								}
+							}
+						}
+						if(owner_psp != 0) {
+							for(int h = 0; h < 20; h++) {
+								if(msdos_psp_get_file_table(h, owner_psp) == i) {
+									msdos_psp_set_file_table(h, 0xff, owner_psp);
+								}
+							}
+						}
+					}
+				}
+				msdos_stdio_reopen();
+			} else {
+				CPU_AX = 0x49; // network software not installed
+				CPU_SET_C_FLAG(1);
+			}
+		}
+		break;
 	case 0x04: // DOS 3.1+ internal - SHARE.EXE - Close All Files For Given Process
 		{
 			UINT32 dpl_addr = CPU_DS_BASE + CPU_DX;
@@ -18051,7 +18411,12 @@ inline void msdos_int_21h_5dh()
 						CPU_LOAD_SREG(CPU_ES_INDEX, WORK_TOP >> 4);
 						CPU_DI = 0x0000;
 						CPU_BX = 0x0000; // machine ID (0 = local)
-						CPU_CX = (UINT16)file_handler[fd].lock_count;
+						CPU_CX = 0x0000;
+						for(int i = 0; i < MAX_FILE_LOCKS; i++) {
+							if(file_locks[i].used && file_locks[i].fd == fd) {
+								CPU_CX++;
+							}
+						}
 						return;
 					}
 					current_index++;
@@ -19665,6 +20030,7 @@ inline void msdos_int_2fh_05h()
 		CPU_LOAD_SREG(CPU_ES_INDEX, WORK_TOP >> 4);
 		CPU_DI = 0x0000;
 		CPU_AL = 0x01;
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x02:
 //		message = msdos_param_error_message(CPU_BX);
@@ -19673,6 +20039,7 @@ inline void msdos_int_2fh_05h()
 		CPU_LOAD_SREG(CPU_ES_INDEX, WORK_TOP >> 4);
 		CPU_DI = 0x0000;
 		CPU_AL = 0x01;
+		CPU_SET_C_FLAG(0);
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
@@ -19687,6 +20054,7 @@ inline void msdos_int_2fh_06h()
 	case 0x00:
 		// ASSIGN is not installed
 //		CPU_AL = 0x00;
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x01:
 		// this call is available from within MIRROR.COM even if ASSIGN is not installed
@@ -19745,29 +20113,45 @@ inline void msdos_int_2fh_11h()
 inline void msdos_int_2fh_12h()
 {
 	switch(CPU_AL) {
-	case 0x00:
-		// DOS 3.0+ internal functions are installed
+	case 0x00: // DOS 3.0+ internal functions are installed
 		CPU_AL = 0xff;
 		break;
-//	case 0x01: // DOS 3.0+ internal - Close Current File
-	case 0x02:
+	case 0x01: // DOS 3.0+ internal - Close Current File
+		{
+			UINT32 sft_addr = CPU_ES_BASE + CPU_DI;
+			UINT32 sft_base = SFT_TOP + 6;
+			if(sft_addr >= sft_base && (sft_addr - sft_base) % sizeof(sft_t) == 0) {
+				int fd = (sft_addr - sft_base) / sizeof(sft_t);
+				if(fd >= 0 && fd < max_files && file_handler[fd].valid) {
+					if(!msdos_file_handler_close(fd)) {
+						_close(fd);
+					}
+					CPU_SET_C_FLAG(0);
+					break;
+				}
+			}
+			CPU_AX = 0x06; // invalid handle
+			CPU_SET_C_FLAG(1);
+		}
+		break;
+	case 0x02: // DOS 3.0+ internal - Get Interrupt Address
 		{
 			UINT16 stack = CPU_READ_STACK();
 			CPU_BX = *(UINT16 *)(mem + 4 * stack + 0);
 			CPU_LOAD_SREG(CPU_ES_INDEX, *(UINT16 *)(mem + 4 * stack + 2));
 		}
 		break;
-	case 0x03:
+	case 0x03: // DOS 3.0+ Internal - Get DOS Data Segment
 		CPU_LOAD_SREG(CPU_DS_INDEX, DEVICE_TOP >> 4);
 		break;
-	case 0x04:
+	case 0x04: // DOS 3.0+ internal - Normalize Path Separator
 		{
 			UINT16 stack = CPU_READ_STACK();
 			CPU_AL = (stack == '/') ? '\\' : stack;
 			CPU_SET_Z_FLAG(CPU_AL == '\\');
 		}
 		break;
-	case 0x05:
+	case 0x05: // DOS 3.0+ internal - Output Character To Standard Output
 		{
 			UINT16 c = CPU_READ_STACK();
 			if((c >> 0) & 0xff) {
@@ -19780,12 +20164,28 @@ inline void msdos_int_2fh_12h()
 		break;
 //	case 0x06: // DOS 3.0+ internal - Invoke Critical Error
 //	case 0x07: // DOS 3.0+ internal - Make Disk Buffer Most Recentry Used
-//	case 0x08: // DOS 3.0+ internal - Decrement SFT Reference Count
+	case 0x08: // DOS 3.0+ internal - Decrement SFT Reference Count
+		{
+			sft_t *sft = (sft_t *)(mem + CPU_ES_BASE + CPU_DI);
+			CPU_AX = sft->ref_count;
+			if(sft->ref_count > 0) {
+				sft->ref_count--;
+			}
+			UINT32 sft_addr = CPU_ES_BASE + CPU_DI;
+			UINT32 sft_base = SFT_TOP + 6;
+			if(sft_addr >= sft_base && (sft_addr - sft_base) % sizeof(sft_t) == 0) {
+				int fd = (sft_addr - sft_base) / sizeof(sft_t);
+				if(fd >= 0 && fd < max_files && file_handler[fd].valid > 0) {
+					file_handler[fd].valid--;
+				}
+			}
+		}
+		break;
 //	case 0x09: // DOS 3.0+ internal - Flush and Free Disk Buffer
 //	case 0x0a: // DOS 3.0+ internal - Perform Critical Error Interrupt
 //	case 0x0b: // DOS 3.0+ internal - Signal Sharing Violation to User
 //	case 0x0c: // DOS 3.0+ internal - Open Device and Set SFT Owner/Mode
-	case 0x0d:
+	case 0x0d: // DOS 3.0+ internal - Get Date And Time
 		{
 			SYSTEMTIME time;
 			FILETIME file_time;
@@ -19800,7 +20200,7 @@ inline void msdos_int_2fh_12h()
 //	case 0x0e: // DOS 3.0+ internal - Mark All Disk Buffers Unreferenced
 //	case 0x0f: // DOS 3.0+ internal - Make Buffer Most Recentry Used
 //	case 0x10: // DOS 3.0+ internal - Find Unreferenced Disk Buffer
-	case 0x11:
+	case 0x11: // DOS 3.0+ internal - Normalize ASCIZ Filename
 		{
 			char path[MAX_PATH], *p;
 			my_strcpy_s(path, sizeof(path), (char *)(mem + CPU_DS_BASE + CPU_SI));
@@ -19811,10 +20211,10 @@ inline void msdos_int_2fh_12h()
 			strcpy((char *)(mem + CPU_ES_BASE + CPU_DI), path);
 		}
 		break;
-	case 0x12:
+	case 0x12: // DOS 3.0+ internal - Get Length Of ASCIZ String
 		CPU_CX = (UINT16)strlen((char *)(mem + CPU_ES_BASE + CPU_DI));
 		break;
-	case 0x13:
+	case 0x13: // DOS 3.0+ internal - Uppercase Character
 		{
 			char tmp[2] = {0};
 			tmp[0] = CPU_READ_STACK();
@@ -19822,12 +20222,12 @@ inline void msdos_int_2fh_12h()
 			CPU_AL = tmp[0];
 		}
 		break;
-	case 0x14:
+	case 0x14: // DOS 3.0+ internal - Compare Far Pointers
 		CPU_SET_Z_FLAG(CPU_DS_BASE + CPU_SI == CPU_ES_BASE + CPU_DI);
 		CPU_SET_C_FLAG(CPU_DS_BASE + CPU_SI != CPU_ES_BASE + CPU_DI);
 		break;
 //	case 0x15: // DOS 3.0+ internal - Flush Buffer
-	case 0x16:
+	case 0x16: // DOS 3.0+ internal - Get System File Table Entry
 		if(CPU_BX < max_files) {
 			CPU_LOAD_SREG(CPU_ES_INDEX, SFT_TOP >> 4);
 			CPU_DI = 6 + sizeof(sft_t) * CPU_BX;
@@ -19850,12 +20250,13 @@ inline void msdos_int_2fh_12h()
 			} else {
 				memset(sft, 0, sizeof(sft_t));
 			}
+			CPU_SET_C_FLAG(0);
 		} else {
 			CPU_AX = 0x06;
 			CPU_SET_C_FLAG(1);
 		}
 		break;
-	case 0x17:
+	case 0x17: // DOS 3.0+ internal - Get Current Directory Structure For Drive
 		{
 			UINT16 drive = CPU_READ_STACK();
 			if(msdos_is_valid_drive(drive)) {
@@ -19865,9 +20266,12 @@ inline void msdos_int_2fh_12h()
 			CPU_LOAD_SREG(CPU_DS_INDEX, CDS_TOP >> 4);
 		}
 		break;
-//	case 0x18: // DOS 3.0+ internal - Get Caller's Registers
+	case 0x18: // DOS 3.0+ internal - Get Caller's Registers
+		CPU_LOAD_SREG(CPU_DS_INDEX, dos_caller_regs.w.h);
+		CPU_SI = dos_caller_regs.w.l;
+		break;
 //	case 0x19: // DOS 3.0+ internal - Set Drive???
-	case 0x1a:
+	case 0x1a: // DOS 3.0+ internal - Get File's Drive
 		{
 			const char *path = MyGetVolumePathNameA((const char *)(mem + CPU_DS_BASE + CPU_SI));
 			if(strlen(path) >= 2 && path[1] == ':') {
@@ -19883,7 +20287,7 @@ inline void msdos_int_2fh_12h()
 			}
 		}
 		break;
-	case 0x1b:
+	case 0x1b: // DOS 3.0+ internal - Set Year/Length Of February
 		{
 			int year = CPU_CX + 1980;
 			CPU_AL = ((year % 4) == 0 && (year % 100) != 0 && (year % 400) == 0) ? 29 : 28;
@@ -19891,7 +20295,7 @@ inline void msdos_int_2fh_12h()
 		break;
 //	case 0x1c: // DOS 3.0+ internal - Check Sum Memory
 //	case 0x1d: // DOS 3.0+ internal - Sum Memory
-	case 0x1e:
+	case 0x1e: // DOS 3.0+ internal - Compare Filenames
 		{
 			char *path_1st = (char *)(mem + CPU_DS_BASE + CPU_SI), full_1st[MAX_PATH];
 			char *path_2nd = (char *)(mem + CPU_ES_BASE + CPU_DI), full_2nd[MAX_PATH];
@@ -19902,7 +20306,7 @@ inline void msdos_int_2fh_12h()
 			}
 		}
 		break;
-	case 0x1f:
+	case 0x1f: // DOS 3.0+ internal - Build Current Directory Structure
 		{
 			UINT16 drive = CPU_READ_STACK();
 			if(msdos_is_valid_drive(drive)) {
@@ -19912,23 +20316,24 @@ inline void msdos_int_2fh_12h()
 			CPU_LOAD_SREG(CPU_ES_INDEX, CDS_TOP >> 4);
 		}
 		break;
-	case 0x20:
+	case 0x20: // DOS 3.0+ internal - Get Job File Table Entry
 		{
 			int fd = msdos_psp_get_file_table(CPU_BX, current_psp);
 			
 			if(fd < 20) {
 				CPU_LOAD_SREG(CPU_ES_INDEX, current_psp);
 				CPU_DI = (UINT16)(offsetof(psp_t, file_table) + fd);
+				CPU_SET_C_FLAG(0);
 			} else {
 				CPU_AX = 0x06;
 				CPU_SET_C_FLAG(1);
 			}
 		}
 		break;
-	case 0x21:
+	case 0x21:// DOS 3.0+ internal - Canonicalize File Name
 		msdos_int_21h_60h(0);
 		break;
-	case 0x22:
+	case 0x22: // DOS 3.0+ internal - Set Extended Error Info
 		{
 			sda_t *sda = (sda_t *)(mem + SDA_TOP);
 			if(*(UINT8 *)(mem + CPU_SS_BASE + CPU_SI + 0x00) != 0xff) {
@@ -19945,44 +20350,76 @@ inline void msdos_int_2fh_12h()
 			}
 		}
 		break;
-//	case 0x23: // DOS 3.0+ internal - Check If Character Device
-	case 0x24: // DOS 3.0+ internal - Sharing Retry Delay
-//		Sleep(sharing_retry_delay);
-		Sleep((DWORD)sharing_retry_delay * 10);
+	case 0x23: // DOS 3.0+ internal - Check If Character Device
+		{
+			char name[MAX_PATH] = {0};
+			const char *src = (const char *)(mem + CPU_DS_BASE + CPU_SI);
+			int len = 0;
+			while(len < MAX_PATH - 1 && src[len] != '\0' && src[len] != ' ') {
+				name[len] = src[len];
+				len++;
+			}
+			name[len] = '\0';
+			if(name[0] != '\0' && msdos_is_device_path(name)) {
+				CPU_BH = (UINT8)(msdos_device_info(name) & 0xff);
+				CPU_SET_C_FLAG(0);
+			} else {
+				CPU_SET_C_FLAG(1);
+			}
+		}
 		break;
-	case 0x25:
+	case 0x24: // DOS 3.0+ internal - Sharing Retry Delay
+		Sleep((DWORD)sharing_retry_delay * 55);
+		break;
+	case 0x25: // DOS 3.0+ internal - Get Length Of ASCIZ String
 		CPU_CX = (UINT16)strlen((char *)(mem + CPU_DS_BASE + CPU_SI));
 		break;
-	case 0x26:
+	case 0x26: // DOS 3.3+ internal - Open File
 		CPU_AL = CPU_CL;
+		CPU_SET_C_FLAG(0);
 		msdos_int_21h_3dh();
 		break;
-	case 0x27:
+	case 0x27: // DOS 3.3+ internal - Close File
+		CPU_SET_C_FLAG(0);
 		msdos_int_21h_3eh();
 		break;
-	case 0x28:
+	case 0x28: // DOS 3.3+ internal - Move File Pointer
 		CPU_AX = CPU_BP;
+		CPU_SET_C_FLAG(0);
 		msdos_int_21h_42h();
 		break;
-	case 0x29:
+	case 0x29: // DOS 3.3+ internal - Read From File
+		CPU_SET_C_FLAG(0);
 		msdos_int_21h_3fh();
 		break;
-//	case 0x2a: // DOS 3.0+ internal - Set Fast Open Entry Point
-	case 0x2b:
+	case 0x2a: // DOS 3.0+ internal - Set Fast Open Entry Point
+		{
+			static PAIR32 fastopen_entry = {0};
+			if(fastopen_entry.dw == 0) {
+				fastopen_entry.w.l = CPU_SI;
+				fastopen_entry.w.h = CPU_DS;
+				CPU_SET_C_FLAG(0);
+			} else {
+				CPU_SET_C_FLAG(1);
+			}
+		}
+		break;
+	case 0x2b: // DOS 3.3+ internal - IOCTL
 		CPU_AX = CPU_BP;
+		CPU_SET_C_FLAG(0);
 		msdos_int_21h_44h();
 		break;
-	case 0x2c:
+	case 0x2c: // DOS 3.3+ internal - Get Device Chain
 		CPU_BX = DEVICE_TOP >> 4;
 		CPU_AX = 22;
 		break;
-	case 0x2d:
+	case 0x2d: // DOS 3.3+ internal - Get Extended Error Code
 		{
 			sda_t *sda = (sda_t *)(mem + SDA_TOP);
 			CPU_AX = sda->extended_error_code;
 		}
 		break;
-	case 0x2e:
+	case 0x2e: // DOS 4.0+ internal - Get/Set Error Table Addresses
 		if(CPU_DL == 0x00 || CPU_DL == 0x02 || CPU_DL == 0x04 || CPU_DL == 0x06) {
 			// DOS 5+ always returns 0001h
 			CPU_LOAD_SREG(CPU_ES_INDEX, 0x0001);
@@ -19996,7 +20433,7 @@ inline void msdos_int_2fh_12h()
 			CPU_DI = DUMMY_READ_ERR_MSG;
 		}
 		break;
-	case 0x2f:
+	case 0x2f: // DOS 4.0+ internal - Set DOS Version Number To Return
 		if(CPU_DX != 0) {
 			((psp_t *)(mem + (current_psp << 4)))->dos_major_version = CPU_DL;
 			((psp_t *)(mem + (current_psp << 4)))->dos_minor_version = CPU_DH;
@@ -20051,9 +20488,11 @@ inline void msdos_int_2fh_14h()
 		CPU_AL = 0x00;
 		active_code_page = CPU_BX;
 		msdos_nls_tables_update();
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x02:
 		CPU_AL = get_extended_country_info(CPU_BP);
+		CPU_SET_C_FLAG(0);
 		break;
 	case 0x04:
 		for(int i = 0;; i++) {
@@ -20066,6 +20505,7 @@ inline void msdos_int_2fh_14h()
 			}
 		}
 		CPU_AL = 0x00;
+		CPU_SET_C_FLAG(0);
 		break;
 	default:
 		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
@@ -20136,7 +20576,7 @@ inline void msdos_int_2fh_16h()
 #endif
 	
 	switch(CPU_AL) {
-	case 0x00:
+	case 0x00: // Windows - Windows Enhanced Mode Installation Check
 		if(no_windows) {
 			// neither Windows 3.x enhanced mode nor Windows/386 2.x running
 //			CPU_AL = 0x00;
@@ -20153,10 +20593,9 @@ inline void msdos_int_2fh_16h()
 	case 0x08: // Windows Enhanced Mode Init Complete Broadcast
 	case 0x09: // Windows Enhanced Mode Begin Exit Broadcast
 		break;
-	case 0x07:
-		// Virtual Device Call API
+	case 0x07: // Virtual Device Call API
 		break;
-	case 0x0a:
+	case 0x0a: // Windows - Identify Windows Version And Type
 		if(!no_windows) {
 			CPU_AX = 0x0000;
 			CPU_BH = win_major_version;
@@ -20165,63 +20604,87 @@ inline void msdos_int_2fh_16h()
 			CPU_CX = 0x0003; // enhanced
 		}
 		break;
-	case 0x0b:
+	case 0x0b: // Windows 3.1 - Identify TSRs
 		// no TRS, keep ES:DI = 0000h:0000h
-	case 0x0e:
-	case 0x0f:
-	case 0x10:
-	case 0x11:
-	case 0x12:
-	case 0x13:
-	case 0x14:
-	case 0x15:
-	case 0x81:
-	case 0x82:
-	case 0x84:
-	case 0x85:
-	case 0x86:
-	case 0x87:
-	case 0x8a:
+	case 0x0e: // Windows 95 - Title - Get/Set Window/Application Title
+	case 0x0f: // Windows 95 - Query Close
+	case 0x10: // Windows 95 - Virtual Device Manager - Get API Entry Point
+	case 0x11: // Windows 95 - Get Shell Information
+	case 0x12: // Windows 95 - Query Unload
+	case 0x13: // Windows 95 - Get System.dat Path
+	case 0x14: // Windows 95 - Set System.dat Path
+	case 0x15: // Windows 95 - Get Plug and Play Information
+	case 0x81: // Windows 3+ - Begin Critical Section
+	case 0x82: // Windows 3+ - End Critical Section
+	case 0x85: // Windows 3+ - Switch VMs and Call Back
+	case 0x86: // Windows 3+ - Detect DPMI Server
+	case 0x87: // Windows 3+ - DPMI Installation Check
+	case 0x8a: // Windows 3+ - Get DPMI Capabilities
 		// function not supported, do not clear AX
 		break;
 #if 0
-	case 0x11:
+	case 0x11: // MS-DOS 7 kernel - Get Shess Parameters
 		strcpy((char *)(mem + CPU_DS_BASE + CPU_DX), "COMMAND.COM");
 		strcpy((char *)(mem + CPU_DS_BASE + CPU_SI + 1), "/P");
 		mem[CPU_DS_BASE + CPU_SI] = (UINT8)strlen((char *)(mem + CPU_DS_BASE + CPU_SI + 1));
 		CPU_AX = CPU_BX = 0x0000;
 		break;
-	case 0x13:
+	case 0x13: // MS-DOS 7 kernel - Get SYSTEM.DAT (Registry File) Pathname
 		strcpy((char *)(mem + CPU_ES_BASE + CPU_SI), reg_file_path);
 		CPU_AX = 0x0000;
 		CPU_CX = (UINT16)strlen(reg_file_path);
 		break;
-	case 0x14:
+	case 0x14: // MS-DOS 7 kernel - Set SYSTEM.DAT (Registry File) Pathname
 		my_strcpy_s(reg_file_path, sizeof(reg_file_path), (char *)(mem + CPU_ES_BASE + CPU_SI));
 		CPU_AX = 0x0000;
 		break;
 #endif
-	case 0x80:
-	case 0x89:
+	case 0x80: // Windows, DPMI - Release Current Virtual Machine Time-Slice
+	case 0x89: // Windows 3+ - Kernel Idle Call
 		InputSleep(10);
 		CPU_AL = 0x00;
 		break;
-	case 0x83:
-		CPU_BX = 0x01; // system vm id
+	case 0x83: // Windows 3+ - Get Current Virtual Machine ID
+		if(!no_windows) {
+			CPU_BX = 0x01; // system vm id
+		}
 		break;
-	case 0x8e:
-		CPU_AX = 0x00; // failed
+	case 0x84: // Windows 3+ - Get Device API Entry Point
+		if(!no_windows) {
+			if(CPU_BX == 0x0005) { // VTD
+				CPU_LOAD_SREG(CPU_ES_INDEX, DUMMY_TOP >> 4);
+				CPU_DI = DUMMY_VXD_VTD;
+			} else if(CPU_BX == 0x0017) { // SHELL
+				CPU_LOAD_SREG(CPU_ES_INDEX, DUMMY_TOP >> 4);
+				CPU_DI = DUMMY_VXD_SHELL;
+			} else {
+				CPU_LOAD_SREG(CPU_ES_INDEX, 0x0000);
+				CPU_DI = 0x0000;
+			}
+		}
 		break;
-	case 0x8f:
-		switch(CPU_DH) {
-		case 0x01:
-//			CPU_AX = 0x0000; // close command selected but not yet acknowledged
-//			CPU_AX = 0x0001; // close command issued and acknowledged
-			CPU_AX = 0x168f; // close command not selected -- application should continue
-			break;
-		default:
+	case 0x8b: // Windows 3.1 - Set Focus to Specified Virtual Machine
+		if(!no_windows && (CPU_BX == 0x0000 || CPU_BX == 0x0001)) {
 			CPU_AX = 0x0000; // successful
-			break;
+		}
+		break;
+	case 0x8e: // Windows 95 - Title - Set/Clear Application/Window Title
+		if(!no_windows) {
+			CPU_AX = 0x00; // failed
+		}
+		break;
+	case 0x8f:// Windows 95 - Close Awareness
+		if(!no_windows) {
+			switch(CPU_DH) {
+			case 0x01: // Windows95 - Close Awareness - Query Close
+//				CPU_AX = 0x0000; // close command selected but not yet acknowledged
+//				CPU_AX = 0x0001; // close command issued and acknowledged
+				CPU_AX = 0x168f; // close command not selected -- application should continue
+				break;
+			default:
+				CPU_AX = 0x0000; // successful
+				break;
+			}
 		}
 		break;
 	default:
@@ -20240,11 +20703,14 @@ inline void msdos_int_2fh_17h()
 	HGLOBAL hMem = NULL;
 	LPVOID lpLock = NULL;
 	
+	if(no_windows) {
+		return;
+	}
 	switch(CPU_AL) {
-	case 0x00:
+	case 0x00: // WINOLDAP - Identify WinOldAp Version
 		CPU_AX = 0x0101; // same as DOSVAXJ3
 		break;
-	case 0x01:
+	case 0x01: // WINOLDAP - Open Clipboard
 		CPU_AX = 0x0000;
 		if(!opened && OpenClipboard(NULL)) {
 			CPU_AX = 0x0001;
@@ -20252,7 +20718,7 @@ inline void msdos_int_2fh_17h()
 			CloseClipboard();
 		}
 		break;
-	case 0x02:
+	case 0x02: // WINOLDAP - Empty Clipboard
 		CPU_AX = 0x0000;
 		if(OpenClipboard(NULL)) {
 			if(EmptyClipboard()) {
@@ -20261,7 +20727,7 @@ inline void msdos_int_2fh_17h()
 			CloseClipboard();
 		}
 		break;
-	case 0x03:
+	case 0x03: // WINOLDAP - Set Clipboard Data
 		CPU_AX = 0x0000;
 		if((CPU_DX == 1 || CPU_DX == 7) && OpenClipboard(NULL)) {
 			UINT uFormat = (CPU_DX == 1) ? CF_TEXT : CF_OEMTEXT;
@@ -20291,8 +20757,8 @@ inline void msdos_int_2fh_17h()
 			CloseClipboard();
 		}
 		break;
-	case 0x04:
-	case 0x05:
+	case 0x04: // WINOLDAP - Get Clipboard Data Size
+	case 0x05: // WINOLDAP - Get Clipboard Data
 		CPU_AX = 0x0000;
 		if((CPU_DX == 1 || CPU_DX == 7) && OpenClipboard(NULL)) {
 			UINT uFormat = (CPU_DX == 1) ? CF_TEXT : CF_OEMTEXT;
@@ -20321,7 +20787,7 @@ inline void msdos_int_2fh_17h()
 			CPU_AX = CPU_DX = 0x0000;
 		}
 		break;
-	case 0x08:
+	case 0x08: // WINOLDAP - Close Clipboard
 		if(opened) {
 			CPU_AX = 0x0001;
 			opened = false;
@@ -20329,7 +20795,7 @@ inline void msdos_int_2fh_17h()
 			CPU_AX = 0x0000;
 		}
 		break;
-	case 0x09:
+	case 0x09: // WINOLDAP - Compact Clipboard
 		{
 			DWORD size = msdos_mem_get_free(first_mcb) * 16;
 			if(size < ((CPU_SI << 16) | CPU_CX)) {
@@ -20386,7 +20852,25 @@ inline void msdos_int_2fh_1ah()
 		}
 		break;
 	case 0x01:
-		if(CPU_CL == 0x5f) {
+		if(!ansi_sys) {
+			CPU_AX = 0x01;
+			CPU_SET_C_FLAG(1);
+		} else if(CPU_CL == 0x4a) {
+			// select code page
+			UINT16 cp = *(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 2);
+			if(active_code_page == cp || set_multibyte_code_page(cp) == 0) {
+				if(active_code_page != cp) {
+					active_code_page = cp;
+					msdos_nls_tables_update();
+					set_input_code_page(active_code_page);
+					set_output_code_page(active_code_page);
+				}
+				CPU_SET_C_FLAG(0);
+			} else {
+				CPU_AX = 0x25; // code page mismatch / invalid
+				CPU_SET_C_FLAG(1);
+			}
+		} else if(CPU_CL == 0x5f) {
 			// set display information
 			if(*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0x02) >= 14) {
 				int cur_width  = *(UINT16 *)(mem + 0x44a) + 0;
@@ -20398,6 +20882,28 @@ inline void msdos_int_2fh_1ah()
 					pcbios_set_console_size(new_width, new_height, true);
 				}
 			}
+			CPU_SET_C_FLAG(0);
+		} else if(CPU_CL == 0x6a) {
+			// query selected code page
+			CPINFO info;
+			*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0) = 2;
+			*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 2) = active_code_page;
+			
+			if(GetCPInfo(code_page_to_win32(active_code_page), &info) != 0 && info.MaxCharSize != 1) {
+				for(int i = 0;; i++) {
+					UINT8 lo = info.LeadByte[2 * i + 0];
+					UINT8 hi = info.LeadByte[2 * i + 1];
+					
+					*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 4 + 4 * i + 0) = lo;
+					*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 4 + 4 * i + 2) = hi;
+					*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0) = *(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0) + 4;
+					
+					if(lo == 0 && hi == 0) {
+						break;
+					}
+				}
+			}
+			CPU_SET_C_FLAG(0);
 		} else if(CPU_CL == 0x7f) {
 			// get display information
 			*(UINT8  *)(mem + CPU_DS_BASE + CPU_DX + 0x00) = 0;	// level (0 for DOS 4.x-6.0)
@@ -20411,6 +20917,7 @@ inline void msdos_int_2fh_1ah()
 			*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0x0c) = 16 * (*(UINT8  *)(mem + 0x484) + 1);	// pixel rows
 			*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0x0e) = *(UINT16 *)(mem + 0x44a) + 0;		// character columns
 			*(UINT16 *)(mem + CPU_DS_BASE + CPU_DX + 0x10) = *(UINT8  *)(mem + 0x484) + 1;		// character rows
+			CPU_SET_C_FLAG(0);
 		} else {
 			unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
 			CPU_AX = 0x01;
@@ -20429,11 +20936,15 @@ inline void msdos_int_2fh_40h()
 {
 	switch(CPU_AL) {
 	case 0x00:
-		// Windows 3+ - Get Virtual Device Driver (VDD) Capabilities
-		CPU_AL = 0x01; // does not virtualize video access
+		if(!no_windows) {
+			// Windows 3+ - Get Virtual Device Driver (VDD) Capabilities
+			CPU_AL = 0x01; // does not virtualize video access
+		}
 		break;
 	case 0x07:
-		// Windows 3.x - Enable VDD Trapping of Video Registers
+		if(!no_windows) {
+			// Windows 3.x - Enable VDD Trapping of Video Registers
+		}
 		break;
 	case 0x10:
 		// OS/2 v2.0+ - Installation Check
@@ -20790,6 +21301,9 @@ inline void msdos_int_2fh_55h()
 {
 	switch(CPU_AL) {
 	case 0x00:
+		// COMMAND.COM interface is installed
+		CPU_AL = 0xff;
+		break;
 	case 0x01:
 //		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
 		break;
@@ -20957,6 +21471,25 @@ inline void msdos_int_2fh_b7h()
 	}
 }
 
+inline void msdos_int_2fh_b8h()
+{
+	switch(CPU_AL) {
+	case 0x00: // NETWORK - Installation Check
+		CPU_AL = 0xff; // installed
+		CPU_BX = 0x0008; // workstation / redirector
+		break;
+	case 0x09: // NETWORK - Get Version
+		CPU_AX = 0x0101; // version 1.1
+		CPU_SET_C_FLAG(0);
+		break;
+	default:
+		unimplemented_2fh("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", 0x2f, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
+		CPU_AX = 0x01;
+		CPU_SET_C_FLAG(1);
+		break;
+	}
+}
+
 inline void msdos_int_33h_0000h()
 {
 	CPU_AX = 0xffff; // hardware/driver installed
@@ -21008,7 +21541,7 @@ inline void msdos_int_33h_0003h()
 inline void msdos_int_33h_0004h()
 {
 	mouse.position.x = CPU_CX;
-	mouse.position.x = CPU_DX;
+	mouse.position.y = CPU_DX;
 }
 
 inline void msdos_int_33h_0005h()
@@ -22987,6 +23520,81 @@ inline void msdos_call_xms_8fh()
 #endif
 #endif
 
+inline void msdos_vxd_vtd()
+{
+	static DWORD vm_start_time = 0;
+	if(vm_start_time == 0) {
+		vm_start_time = timeGetTime();
+	}
+	switch(CPU_AX) {
+	case 0x0000: // Get Version
+		CPU_AX = ((UINT16)win_major_version << 8) | win_minor_version;
+		break;
+	case 0x0100: // Get Current System Time in ms
+		{
+			DWORD t = timeGetTime();
+#if defined(HAS_I386)
+			CPU_EDX = 0;
+			CPU_EAX = t;
+#endif
+			CPU_DX = (UINT16)(t >> 16);
+			CPU_AX = (UINT16)(t & 0xffff);
+		}
+		break;
+	case 0x0101: // Get Current VM Time in ms
+		{
+			DWORD t = timeGetTime() - vm_start_time;
+#if defined(HAS_I386)
+			CPU_EDX = 0;
+			CPU_EAX = t;
+#endif
+			CPU_DX = (UINT16)(t >> 16);
+			CPU_AX = (UINT16)(t & 0xffff);
+		}
+		break;
+	default:
+		CPU_SET_C_FLAG(1);
+		break;
+	}
+}
+
+inline void msdos_vxd_shell()
+{
+	switch(CPU_AX) {
+	case 0x0000: // Get Version
+		CPU_AX = ((UINT16)win_major_version << 8) | win_minor_version;
+		break;
+	case 0x0003: // Message Box
+		{
+			const char *caption = (CPU_ES != 0 || CPU_DI != 0) ? (const char *)(mem + CPU_ES_BASE + CPU_DI) : NULL;
+			const char *text    = (CPU_DS != 0 || CPU_SI != 0) ? (const char *)(mem + CPU_DS_BASE + CPU_SI) : "";
+			UINT uType = CPU_CX;
+			if(uType == 0) {
+				uType = MB_OK;
+			}
+			CPU_AX = (UINT16)MessageBoxA(get_console_window_handle(), text, caption, uType);
+		}
+		break;
+	case 0x0004: // Get VM Title
+		{
+			char title[80] = {0};
+			DWORD len = GetConsoleTitleA(title, sizeof(title));
+			strcpy((char *)(mem + CPU_ES_BASE + CPU_DI), title);
+			CPU_CX = (UINT16)len;
+		}
+		break;
+	case 0x0005: // Set VM Title
+		{
+			const char *title = (const char *)(mem + CPU_ES_BASE + CPU_DI);
+			MySetConsoleTitleA(title);
+		}
+		break;
+	default:
+		CPU_SET_C_FLAG(1);
+		break;
+	}
+}
+
 UINT16 msdos_get_equipment()
 {
 	static UINT16 equip = 0;
@@ -23499,6 +24107,8 @@ void msdos_syscall(unsigned num)
 			*(UINT16 *)(mem + CPU_SS_BASE + CPU_SP - 22) = CPU_BX;
 			*(UINT16 *)(mem + CPU_SS_BASE + CPU_SP - 24) = CPU_AX;
 		}
+		dos_caller_regs.w.h = CPU_SS;
+		dos_caller_regs.w.l = CPU_SP - 24;
 		// MS-DOS System Call
 		msdos_inc_indos();
 		CPU_SET_C_FLAG(0);
@@ -23771,6 +24381,7 @@ void msdos_syscall(unsigned num)
 		case 0xad: msdos_int_2fh_adh(); break;
 		case 0xae: msdos_int_2fh_aeh(); break;
 		case 0xb7: msdos_int_2fh_b7h(); break;
+		case 0xb8: msdos_int_2fh_b8h(); break;
 		default:
 			switch(CPU_AL) {
 			case 0x00:
@@ -24144,6 +24755,20 @@ void msdos_syscall(unsigned num)
 		case 0x11: break;
 		case 0x12: break;
 		case 0x66: atok_int_6fh_66h(); break;
+		}
+		break;
+	case 0x4d:
+		// dummy interrupt for VxD V86 API (int 2Fh, ax=1684h)
+		{
+			UINT16 ret_ip = CPU_READ_STACK();
+			CPU_SET_C_FLAG(0);
+			if(ret_ip == DUMMY_VXD_VTD + 2) {
+				msdos_vxd_vtd();	// BX = 0x0005 (VTD: Virtual Timer Device)
+			} else if(ret_ip == DUMMY_VXD_SHELL + 2) {
+				msdos_vxd_shell();	// BX = 0x0017 (SHELL: Windows Shell VxD)
+			} else {
+				CPU_SET_C_FLAG(1);
+			}
 		}
 		break;
 /*
