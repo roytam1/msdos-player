@@ -10279,6 +10279,32 @@ int win32_exec(char *command)
 	return retcode;
 }
 
+char *msdos_find_redir_op(char *str, const char *op)
+{
+	size_t op_len = strlen(op);
+	bool in_quote = false;
+	for(char *p = str; *p != '\0'; ) {
+		if(*p == '"') {
+			in_quote = !in_quote;
+			p++;
+		} else if(!in_quote && strncmp(p, op, op_len) == 0) {
+			if(op[0] >= '0' && op[0] <= '9' && p > str) {
+				char prev = *(p - 1);
+				if(prev != ' ' && prev != '\t' && prev != '<' && prev != '>' && prev != '|') {
+					p++;
+					continue;
+				}
+			}
+			return p;
+		} else if(msdos_lead_byte_check((UINT8)*p) && *(p + 1) != '\0') {
+			p += 2;
+		} else {
+			p++;
+		}
+	}
+	return NULL;
+}
+
 int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool first_process = false)
 {
 	// load command file
@@ -10416,56 +10442,73 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 						if(*token == '>') { \
 							token++; \
 						} \
-						while(*token == ' ') { \
+						while(*token == ' ' || *token == '\t') { \
 							token++; \
 						} \
 						char *ptr = token; \
-						while(*ptr != ' ' && *ptr != '\r' && *ptr != '\0') { \
-							ptr++; \
+						bool in_quote = false; \
+						while(*ptr != '\r' && *ptr != '\0') { \
+							if(*ptr == '"') { \
+								in_quote = !in_quote; \
+							} else if(!in_quote && (*ptr == ' ' || *ptr == '\t' || *ptr == '<' || *ptr == '>' || *ptr == '|')) { \
+								break; \
+							} \
+							if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') { \
+								ptr += 2; \
+							} else { \
+								ptr++; \
+							} \
 						} \
 						*ptr = '\0'; \
 					}
 					char *token;
 					
-					if((token = my_strstr(opt, "0<")) != NULL || (token = my_strstr(opt, "<")) != NULL) {
+					if((token = msdos_find_redir_op(opt, "0<")) != NULL || (token = msdos_find_redir_op(opt, "<")) != NULL) {
 						GET_FILE_PATH();
-						my_strcpy_s(pipe_stdin_path, sizeof(pipe_stdin_path), token);
+						my_strcpy_s(pipe_stdin_path, sizeof(pipe_stdin_path), msdos_remove_double_quote(token));
 						my_strcpy_s(opt, sizeof(opt), tmp);
 					}
-					if((token = my_strstr(opt, "1>")) != NULL || (token = my_strstr(opt, ">")) != NULL) {
+					if((token = msdos_find_redir_op(opt, "1>")) != NULL || (token = msdos_find_redir_op(opt, ">")) != NULL) {
 						append_stdout = (strncmp(token,  "1>>", 3) == 0 || strncmp(token,  ">>", 2) == 0);
 						GET_FILE_PATH();
-						my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), token);
+						my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), msdos_remove_double_quote(token));
 						my_strcpy_s(opt, sizeof(opt), tmp);
 					}
-					if((token = my_strstr(opt, "2>")) != NULL) {
+					if((token = msdos_find_redir_op(opt, "2>")) != NULL) {
 						append_stderr = (strncmp(token,  "2>>", 3) == 0);
 						GET_FILE_PATH();
-						my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), token);
+						my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), msdos_remove_double_quote(token));
 						my_strcpy_s(opt, sizeof(opt), tmp);
 					}
 					#undef GET_FILE_PATH
 					
-					if((token = my_strstr(opt, "0<")) != NULL) {
-						*token = '\0';
-					}
-					if((token = my_strstr(opt, "1>")) != NULL) {
-						*token = '\0';
-					}
-					if((token = my_strstr(opt, "2>")) != NULL) {
-						*token = '\0';
-					}
-					if((token = my_strstr(opt, "<")) != NULL) {
-						*token = '\0';
-					}
-					if((token = my_strstr(opt, ">")) != NULL) {
-						*token = '\0';
-					}
-					if((token = my_strstr(opt, "|")) != NULL) {
-						*token = '\0';
-					}
-					for(int k = (int)strlen(opt) - 1; k >= 0 && opt[k] == ' '; k--) {
-						opt[k] = '\0';
+					bool in_quote = false;
+					
+					for(char *ptr = opt; *ptr != '\0'; ) {
+						if(*ptr == '"') {
+							in_quote = !in_quote;
+							ptr++;
+						} else if(!in_quote) {
+							if(*ptr == '<' || *ptr == '>' || *ptr == '|') {
+								*ptr = '\0';
+								break;
+							}
+							if((*ptr == '0' && *(ptr + 1) == '<') || ((*ptr == '1' || *ptr == '2') && *(ptr + 1) == '>')) {
+								if(ptr == opt || *(ptr - 1) == ' ' || *(ptr - 1) == '\t') {
+									*ptr = '\0';
+									break;
+								}
+							}
+							if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') {
+								ptr += 2;
+							} else {
+								ptr++;
+							}
+						} else if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') {
+							ptr += 2;
+						} else {
+							ptr++;
+						}
 					}
 					break;
 				}
@@ -29053,7 +29096,7 @@ void bop_req(UINT8 *opcode)
 	}
 }
 
-static char line_input[MAX_PATH];
+static char line_input[ENV_SIZE];
 
 DWORD WINAPI msdos_line_input_thread(LPVOID)
 {
@@ -29141,13 +29184,17 @@ DWORD WINAPI msdos_line_input_thread(LPVOID)
 
 inline void msdos_line_input()
 {
+#if 0
+	// currently this seems to be a little unstable :-(
 	if(use_service_thread && !in_service && !in_service_29h &&
 	   *(UINT16 *)(mem + 4 * 0x29 + 0) == (IRET_SIZE + 5 * 0x29) &&
 	   *(UINT16 *)(mem + 4 * 0x29 + 2) == (IRET_TOP >> 4)) {
 		// msdos_putch() will be used in this service
 		// if int 29h is hooked, run this service in main thread to call int 29h
 		start_service_loop(msdos_line_input_thread);
-	} else {
+	} else
+#endif
+	{
 		prepare_service_loop();
 		msdos_line_input_thread(NULL);
 		cleanup_service_loop();
@@ -29257,24 +29304,141 @@ void cmd_req_1()
 		return;
 	}
 	
-	static int bat_fd = -1;
-	static FILE* bat_fp = NULL;
-	static bool bat_echo = true;
-	static char bat_args[10][MAX_PATH];
+	#define MAX_FOR_ITEMS 256
+	#define MAX_BATCH_DEPTH 16
 	
-	msdos_stdio_reopen();
+	#define POP_BATCH() { \
+		if(bat_sp >= 0) { \
+			if(bat_stack[bat_sp].fp != NULL) { \
+				msdos_file_handler_close(bat_stack[bat_sp].fd); \
+				fclose(bat_stack[bat_sp].fp); \
+				bat_stack[bat_sp].fp = NULL; \
+				bat_stack[bat_sp].fd = -1; \
+			} \
+			if(--bat_sp < 0) { \
+				bat_echo = true; \
+			} \
+		} \
+	}
+	#define UPDATE_BATCH_ARGS() { \
+		int skip = CUR_BAT->shift; \
+		int dest = 0; \
+		if(skip == 0) { \
+			dest = 1; \
+		} else { \
+			skip--; \
+			memset(CUR_BAT->args[0], 0, sizeof(CUR_BAT->args[0])); \
+		} \
+		for(int i = dest; i <= 9; i++) { \
+			memset(CUR_BAT->args[i], 0, sizeof(CUR_BAT->args[i])); \
+		} \
+		const char *ptr = CUR_BAT->raw_args; \
+		while(*ptr != '\0' && dest <= 9) { \
+			while(*ptr == ' ' || *ptr == '\t' || *ptr == ',' || *ptr == ';') { \
+				ptr++; \
+			} \
+			if(*ptr == '\0') { \
+				break; \
+			} \
+			char token[MAX_PATH] = {0}; \
+			int token_idx = 0; \
+			bool in_quote = false; \
+			while(*ptr != '\0') { \
+				if(*ptr == '"') { \
+					in_quote = !in_quote; \
+				} else if(!in_quote && (*ptr == ' ' || *ptr == '\t' || *ptr == ',' || *ptr == ';')) { \
+					break; \
+				} \
+				if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') { \
+					if(token_idx + 1 < MAX_PATH - 1) { \
+						token[token_idx++] = *ptr; \
+						token[token_idx++] = *(ptr + 1); \
+					} \
+					ptr += 2; \
+				} else { \
+					if(token_idx < MAX_PATH - 1) { \
+						token[token_idx++] = *ptr; \
+					} \
+					ptr++; \
+				} \
+			} \
+			token[token_idx] = '\0'; \
+			if(skip > 0) { \
+				skip--; \
+			} else { \
+				my_strcpy_s(CUR_BAT->args[dest++], sizeof(CUR_BAT->args[0]), token); \
+			} \
+		} \
+	}
+	#define CUR_BAT (&bat_stack[bat_sp])
+	
+	typedef struct for_ctx_s {
+		bool active;
+		char var_char;
+		char items[MAX_FOR_ITEMS][MAX_PATH];
+		int count;
+		int index;
+		char do_cmd[MAX_PATH];
+		bool suppress;
+	} for_ctx_t;
+	
+	typedef struct bat_ctx_s {
+		int fd;
+		FILE *fp;
+		char args[10][MAX_PATH];
+		char raw_args[MAX_PATH];
+		int shift;
+	} bat_ctx_t;
+	
+	static for_ctx_t for_ctx = {false};
+	static bat_ctx_t bat_stack[MAX_BATCH_DEPTH];
+	static int bat_sp = -1;
+	static bool bat_echo = true;
 	
 	while(true) {
+		bool suppress = false;
 		line_input[0] = '\0';
-		if(bat_fp != NULL) {
+		
+		if(for_ctx.active) {
+			if(for_ctx.index < for_ctx.count) {
+				const char *item = for_ctx.items[for_ctx.index++];
+				const char *src = for_ctx.do_cmd;
+				int dst_idx = 0;
+				for(int i = 0; src[i] != '\0' && dst_idx < MAX_PATH - 1; i++) {
+					if(src[i] == '%' && src[i + 1] == for_ctx.var_char) {
+						for(int j = 0; item[j] != '\0' && dst_idx < MAX_PATH - 1; j++) {
+							line_input[dst_idx++] = item[j];
+						}
+						i++;
+					} else {
+						if(msdos_lead_byte_check((UINT8)src[i]) && src[i + 1] != '\0' && dst_idx + 1 < MAX_PATH - 1) {
+							line_input[dst_idx++] = src[i++];
+						}
+						line_input[dst_idx++] = src[i];
+					}
+				}
+				line_input[dst_idx] = '\0';
+				suppress = for_ctx.suppress;
+				
+				if(bat_sp >= 0 && bat_echo && !suppress) {
+					char path[MAX_PATH], prompt[MAX_PATH];
+					if(_getcwd(path, sizeof(path)) != NULL) {
+						my_snprintf(prompt, sizeof(prompt), "\r\n%s>%s\r\n", path, line_input);
+					} else {
+						my_snprintf(prompt, sizeof(prompt), "\r\n%c:\\>%s\r\n", 'A' + DataStruct->CurDrive, line_input);
+					}
+					for(const char *ptr = prompt; *ptr != '\0'; ptr++) {
+						msdos_putch(*ptr, 0x21, 0x0a);
+					}
+				}
+			} else {
+				for_ctx.active = false;
+				continue;
+			}
+		} else if(bat_sp >= 0) {
 			// batch file must be interpreted in this BOP
-			bool suppress = false;
-			if(fgets(line_input, sizeof(line_input) - 2, bat_fp) == NULL) {
-				msdos_file_handler_close(bat_fd);
-				fclose(bat_fp);
-				bat_fd = -1;
-				bat_fp = NULL;
-				bat_echo = true;
+			if(fgets(line_input, sizeof(line_input) - 2, CUR_BAT->fp) == NULL) {
+				POP_BATCH();
 				continue;
 			}
 			if(line_input[0] != '\0') {
@@ -29296,114 +29460,49 @@ void cmd_req_1()
 				if(*ptr == '\0' || *ptr == ':') {
 					continue;
 				}
-				// extract %0-%9
-				char exp[MAX_PATH] = {0};
+				// extract %0-%9, %VAR%, %%
+				char exp[ENV_SIZE] = {0};
 				int exp_idx = 0;
-				for(idx = 0; ptr[idx] != '\0' && exp_idx < MAX_PATH - 1; idx++) {
-					if(ptr[idx] == '%' && ptr[idx + 1] >= '0' && ptr[idx + 1] <= '9') {
-						const char* args = bat_args[ptr[++idx] - '0'];
-						for(int arg_idx = 0; args[arg_idx] != '\0' && exp_idx < MAX_PATH - 1; arg_idx++) {
-							exp[exp_idx++] = args[arg_idx];
+				for(idx = 0; ptr[idx] != '\0' && exp_idx < sizeof(exp) - 1; idx++) {
+					if(ptr[idx] == '%') {
+						if(ptr[idx + 1] == '%') {
+							// %% -> %
+							exp[exp_idx++] = '%';
+							idx++;
+						} else if(ptr[idx + 1] >= '0' && ptr[idx + 1] <= '9') {
+							// %0 - %9
+							const char *args = CUR_BAT->args[ptr[++idx] - '0'];
+							for(int arg_idx = 0; args[arg_idx] != '\0' && exp_idx < sizeof(exp) - 1; arg_idx++) {
+								exp[exp_idx++] = args[arg_idx];
+							}
+						} else {
+							// %VAR%
+							const char *end = my_strchr(ptr + idx + 1, '%');
+							if(end != NULL) {
+								int var_len = (int)(end - (ptr + idx + 1));
+								if(var_len > 0 && var_len < 128) {
+									char var_name[128];
+									memcpy(var_name, ptr + idx + 1, var_len);
+									var_name[var_len] = '\0';
+									const char *val = msdos_env_get(psp->env_seg, var_name);
+									if(val != NULL) {
+										for(int val_idx = 0; val[val_idx] != '\0' && exp_idx < sizeof(exp) - 1; val_idx++) {
+											exp[exp_idx++] = val[val_idx];
+										}
+									}
+								}
+								idx += var_len + 1;
+							}
 						}
 					} else {
+						if(msdos_lead_byte_check((UINT8)ptr[idx]) && ptr[idx + 1] != '\0' && exp_idx + 1 < sizeof(exp) - 1) {
+							exp[exp_idx++] = ptr[idx++];
+						}
 						exp[exp_idx++] = ptr[idx];
 					}
 				}
 				exp[exp_idx] = '\0';
 				my_strcpy_s(line_input, sizeof(line_input), exp);
-			}
-			if(_strnicmp(line_input, "REM", 3) == 0 && (line_input[3] == '\0' || line_input[3] == ' ' || line_input[3] == '\t')) {
-				continue;
-			}
-			
-			// evaluate IF command:
-			// IF [NOT] ERRORLEVEL n command
-			// IF [NOT] EXIST file command
-			if(_strnicmp(line_input, "IF", 2) == 0 && (line_input[2] == ' ' || line_input[2] == '\t')) {
-				char *ptr = line_input + 2;
-				while(*ptr == ' ' || *ptr == '\t') {
-					ptr++;
-				}
-				bool is_not = false;
-				if(_strnicmp(ptr, "NOT", 3) == 0 && (ptr[3] == ' ' || ptr[3] == '\t')) {
-					is_not = true;
-					ptr += 3;
-					while(*ptr == ' ' || *ptr == '\t') {
-						ptr++;
-					}
-				}
-				bool cond = false;
-				if(_strnicmp(ptr, "ERRORLEVEL", 10) == 0 && (ptr[10] == ' ' || ptr[10] == '\t')) {
-					ptr += 10;
-					while(*ptr == ' ' || *ptr == '\t') {
-						ptr++;
-					}
-					int level = atoi(ptr);
-					while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t') {
-						ptr++;
-					}
-					cond = (retval >= level);
-				} else if(_strnicmp(ptr, "EXIST", 5) == 0 && (ptr[5] == ' ' || ptr[5] == '\t')) {
-					ptr += 5;
-					while(*ptr == ' ' || *ptr == '\t') {
-						ptr++;
-					}
-					char path[MAX_PATH] = {0};
-					int idx = 0;
-					while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t' && idx < MAX_PATH - 1) {
-						path[idx++] = *ptr++;
-					}
-					cond = (my_access(msdos_short_path(path), 0) == 0);
-				}
-				if(is_not) {
-					cond = !cond;
-				}
-				if(!cond) {
-					continue;
-				}
-				while(*ptr == ' ' || *ptr == '\t') {
-					ptr++;
-				}
-				memmove(line_input, ptr, strlen(ptr) + 1);
-			}
-			
-			// evaluate GOTO <label>
-			if(_strnicmp(line_input, "GOTO", 4) == 0 && (line_input[4] == ' ' || line_input[4] == '\t')) {
-				char *ptr = line_input + 4;
-				while(*ptr == ' ' || *ptr == '\t' || *ptr == ':') {
-					ptr++;
-				}
-				char label[128] = {0};
-				char *label_ptr = label;
-				while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t' && (label_ptr - label) < 127) {
-					*label_ptr++ = *ptr++;
-					*label_ptr = '\0';
-				}
-				rewind(bat_fp);
-				char line[MAX_PATH];
-				bool found_label = false;
-				while(fgets(line, sizeof(line), bat_fp) != NULL) {
-					int idx = (int)strlen(line);
-					while(idx > 0 && (line[idx - 1] == '\r' || line[idx - 1] == '\n' || line[idx - 1] == ' ' || line[idx - 1] == '\t')) {
-						line[--idx] = '\0';
-					}
-					char *line_ptr = line;
-					while(*line_ptr == ' ' || *line_ptr == '\t') {
-						line_ptr++;
-					}
-					if(*line_ptr == ':' && _stricmp(line_ptr + 1, label) == 0) {
-						found_label = true;
-						break;
-					}
-				}
-				if(!found_label) {
-					msdos_file_handler_close(bat_fd);
-					fclose(bat_fp);
-					bat_fd = -1;
-					bat_fp = NULL;
-					bat_echo = true;
-				}
-				continue;
 			}
 			if(bat_echo && !suppress) {
 				char path[MAX_PATH], prompt[MAX_PATH];
@@ -29417,6 +29516,7 @@ void cmd_req_1()
 				}
 			}
 		} else {
+			msdos_stdio_reopen();
 			if(bat_echo) {
 				char path[MAX_PATH], prompt[MAX_PATH];
 				if(_getcwd(path, sizeof(path)) != NULL) {
@@ -29430,6 +29530,7 @@ void cmd_req_1()
 			}
 			msdos_line_input();
 		}
+		
 		char *cmd = line_input;
 		while(*cmd == ' ' || *cmd == '\t') {
 			cmd++;
@@ -29441,19 +29542,307 @@ void cmd_req_1()
 		if(cmd_len == 0) {
 			continue;
 		}
+		if(cmd != line_input) {
+			memmove(line_input, cmd, cmd_len + 1);
+			cmd = line_input;
+		}
+		
+		// evaluate IF command (supports nested IF):
+		// IF [NOT] ERRORLEVEL n command
+		// IF [NOT] EXIST file command
+		// IF [NOT] string1==string2 command
+		bool if_failed = false;
+		while(_strnicmp(line_input, "IF", 2) == 0 && (line_input[2] == ' ' || line_input[2] == '\t')) {
+			char *ptr = line_input + 2;
+			while(*ptr == ' ' || *ptr == '\t') {
+				ptr++;
+			}
+			bool is_not = false;
+			if(_strnicmp(ptr, "NOT", 3) == 0 && (ptr[3] == ' ' || ptr[3] == '\t')) {
+				is_not = true;
+				ptr += 3;
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+			}
+			bool cond = false;
+			if(_strnicmp(ptr, "ERRORLEVEL", 10) == 0 && (ptr[10] == ' ' || ptr[10] == '\t')) {
+				ptr += 10;
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				int level = atoi(ptr);
+				while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t') {
+					ptr++;
+				}
+				cond = (retval >= level);
+			} else if(_strnicmp(ptr, "EXIST", 5) == 0 && (ptr[5] == ' ' || ptr[5] == '\t')) {
+				ptr += 5;
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				char path[MAX_PATH] = {0};
+				int idx = 0;
+				bool in_quote = false;
+				while(*ptr != '\0' && idx < MAX_PATH - 1) {
+					if(*ptr == '"') {
+						in_quote = !in_quote;
+					} else if(!in_quote && (*ptr == ' ' || *ptr == '\t')) {
+						break;
+					}
+					if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0' && idx + 1 < MAX_PATH - 1) {
+						path[idx++] = *ptr++;
+					}
+					path[idx++] = *ptr++;
+				}
+				cond = (my_access(msdos_short_path(msdos_remove_double_quote(path)), 0) == 0);
+			} else {
+				// string1==string2
+				char str1[MAX_PATH] = {0};
+				char str2[MAX_PATH] = {0};
+				int idx = 0;
+				bool in_quote = false;
+				while(*ptr != '\0' && idx < MAX_PATH - 1) {
+					if(*ptr == '"') {
+						in_quote = !in_quote;
+					} else if(!in_quote) {
+						if(*ptr == ' ' || *ptr == '\t' || (*ptr == '=' && *(ptr + 1) == '=')) {
+							break;
+						}
+					}
+					if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0' && idx + 1 < MAX_PATH - 1) {
+						str1[idx++] = *ptr++;
+					}
+					str1[idx++] = *ptr++;
+				}
+				str1[idx] = '\0';
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				if(*ptr == '=' && *(ptr + 1) == '=') {
+					ptr += 2;
+					while(*ptr == ' ' || *ptr == '\t') {
+						ptr++;
+					}
+					idx = 0;
+					in_quote = false;
+					while(*ptr != '\0' && idx < MAX_PATH - 1) {
+						if(*ptr == '"') {
+							in_quote = !in_quote;
+						} else if(!in_quote) {
+							if(*ptr == ' ' || *ptr == '\t') {
+								break;
+							}
+						}
+						if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0' && idx + 1 < MAX_PATH - 1) {
+							str2[idx++] = *ptr++;
+						}
+						str2[idx++] = *ptr++;
+					}
+					str2[idx] = '\0';
+					cond = (strcmp(str1, str2) == 0);
+				}
+			}
+			if(is_not) {
+				cond = !cond;
+			}
+			if(!cond) {
+				if_failed = true;
+				break;
+			}
+			while(*ptr == ' ' || *ptr == '\t') {
+				ptr++;
+			}
+			memmove(line_input, ptr, strlen(ptr) + 1);
+		}
+		if(if_failed) {
+			continue;
+		}
+		
+		// evaluate GOTO <label>
+		if(bat_sp >= 0 && _strnicmp(line_input, "GOTO", 4) == 0 && (line_input[4] == ' ' || line_input[4] == '\t')) {
+			for_ctx.active = false;
+			char *ptr = line_input + 4;
+			while(*ptr == ' ' || *ptr == '\t' || *ptr == ':') {
+				ptr++;
+			}
+			char label[128] = {0};
+			char *label_ptr = label;
+			while(*ptr != '\0' && *ptr != ' ' && *ptr != '\t' && (label_ptr - label) < 127) {
+				*label_ptr++ = *ptr++;
+				*label_ptr = '\0';
+			}
+			rewind(CUR_BAT->fp);
+			char line[MAX_PATH];
+			bool found_label = false;
+			while(fgets(line, sizeof(line), CUR_BAT->fp) != NULL) {
+				int idx = (int)strlen(line);
+				while(idx > 0 && (line[idx - 1] == '\r' || line[idx - 1] == '\n' || line[idx - 1] == ' ' || line[idx - 1] == '\t')) {
+					line[--idx] = '\0';
+				}
+				char *line_ptr = line;
+				while(*line_ptr == ' ' || *line_ptr == '\t') {
+					line_ptr++;
+				}
+				if(*line_ptr == ':' && _stricmp(line_ptr + 1, label) == 0) {
+					found_label = true;
+					break;
+				}
+			}
+			if(!found_label) {
+				POP_BATCH();
+			}
+			continue;
+		}
+		
+		// evaluate FOR %v IN (set) DO command
+		if(_strnicmp(line_input, "FOR", 3) == 0 && (line_input[3] == ' ' || line_input[3] == '\t')) {
+			char *ptr = line_input + 3;
+			while(*ptr == ' ' || *ptr == '\t') {
+				ptr++;
+			}
+			if(*ptr == '%' && *(ptr + 1) != '\0' && (*(ptr + 2) == ' ' || *(ptr + 2) == '\t')) {
+				char var_c = *(ptr + 1);
+				ptr += 2;
+				while(*ptr == ' ' || *ptr == '\t') {
+					ptr++;
+				}
+				if(_strnicmp(ptr, "IN", 2) == 0 && (*(ptr + 2) == ' ' || *(ptr + 2) == '\t' || *(ptr + 2) == '(')) {
+					ptr += 2;
+					while(*ptr == ' ' || *ptr == '\t') {
+						ptr++;
+					}
+					if(*ptr == '(') {
+						ptr++;
+						char *close_paren = NULL;
+						{
+							bool in_quote = false;
+							for(char *p = ptr; *p != '\0'; p++) {
+								if(*p == '"') {
+									in_quote = !in_quote;
+								} else if(!in_quote && *p == ')') {
+									close_paren = p;
+									break;
+								} else if(msdos_lead_byte_check((UINT8)*p) && *(p + 1) != '\0') {
+									p++;
+								}
+							}
+						}
+						if(close_paren != NULL) {
+							*close_paren = '\0';
+							char *after_paren = close_paren + 1;
+							while(*after_paren == ' ' || *after_paren == '\t') {
+								after_paren++;
+							}
+							if(_strnicmp(after_paren, "DO", 2) == 0 && (after_paren[2] == ' ' || after_paren[2] == '\t')) {
+								after_paren += 2;
+								while(*after_paren == ' ' || *after_paren == '\t') {
+									after_paren++;
+								}
+								for_ctx.active = true;
+								for_ctx.var_char = var_c;
+								for_ctx.count = 0;
+								for_ctx.index = 0;
+								for_ctx.suppress = suppress;
+								my_strcpy_s(for_ctx.do_cmd, sizeof(for_ctx.do_cmd), after_paren);
+								
+								const char *p = ptr;
+								while(*p != '\0' && for_ctx.count < MAX_FOR_ITEMS) {
+									while(*p == ' ' || *p == '\t' || *p == ',' || *p == ';') {
+										p++;
+									}
+									if(*p == '\0') {
+										break;
+									}
+									char token[MAX_PATH] = {0};
+									int token_idx = 0;
+									bool in_quote = false;
+									while(*p != '\0') {
+										if(*p == '"') {
+											in_quote = !in_quote;
+										} else if(!in_quote && (*p == ' ' || *p == '\t' || *p == ',' || *p == ';')) {
+											break;
+										}
+										if(msdos_lead_byte_check((UINT8)*p) && *(p + 1) != '\0') {
+											if(token_idx + 1 < MAX_PATH - 1) {
+												token[token_idx++] = *p;
+												token[token_idx++] = *(p + 1);
+											}
+											p += 2;
+										} else {
+											if(token_idx < MAX_PATH - 1) {
+												token[token_idx++] = *p;
+											}
+											p++;
+										}
+									}
+									token[token_idx] = '\0';
+									
+									const char *unquoted = msdos_remove_double_quote(token);
+									if(my_strchr(unquoted, '*') != NULL || my_strchr(unquoted, '?') != NULL) {
+										char dir_prefix[MAX_PATH] = {0};
+										const char *slash = my_strrchr(unquoted, '\\');
+										if(slash == NULL) {
+											slash = my_strrchr(unquoted, '/');
+										}
+										if(slash != NULL) {
+											size_t dlen = min((size_t)(slash - unquoted + 1), sizeof(dir_prefix) - 1);
+											memcpy(dir_prefix, unquoted, dlen);
+											dir_prefix[dlen] = '\0';
+										} else if(unquoted[0] != '\0' && unquoted[1] == ':') {
+											dir_prefix[0] = unquoted[0];
+											dir_prefix[1] = ':';
+											dir_prefix[2] = '\0';
+										}
+										WIN32_FIND_DATAA fd = {0};
+										HANDLE hFind = MyFindFirstFileA(unquoted, &fd);
+										if(hFind != INVALID_HANDLE_VALUE) {
+											do {
+												if(!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+													const char *fname = msdos_short_name(&fd);
+													my_snprintf(for_ctx.items[for_ctx.count++], MAX_PATH, "%s%s", dir_prefix, fname);
+												}
+											} while(for_ctx.count < MAX_FOR_ITEMS && MyFindNextFileA(hFind, &fd));
+											FindClose(hFind);
+										}
+									} else {
+										my_strcpy_s(for_ctx.items[for_ctx.count++], MAX_PATH, token);
+									}
+								}
+								continue;
+							}
+						}
+					}
+				}
+			}
+		}
+		
+		// check CALL command
+		bool is_call = false;
+		if(_strnicmp(cmd, "CALL", 4) == 0 && (cmd[4] == '\0' || cmd[4] == ' ' || cmd[4] == '\t')) {
+			is_call = true;
+			cmd += 4;
+			while(*cmd == ' ' || *cmd == '\t') {
+				cmd++;
+			}
+			if(*cmd == '\0') {
+				continue;
+			}
+		}
 		
 		// check EXIT command
-		if(_stricmp(cmd, "EXIT") == 0) {
-			if(bat_fp != NULL) {
-				msdos_file_handler_close(bat_fd);
-				fclose(bat_fp);
-				bat_fd = -1;
-				bat_fp = NULL;
-				bat_echo = true;
+		if(_strnicmp(cmd, "EXIT", 4) == 0 && (cmd[4] == '\0' || cmd[4] == ' ' || cmd[4] == '\t')) {
+			while(bat_sp >= 0) {
+				POP_BATCH();
 			}
 			msdos_stat |= REQ_EXIT;
 			CPU_SET_C_FLAG(1);
 			return;
+		}
+		
+		// check REM command
+		if(_strnicmp(cmd, "REM", 3) == 0 && (cmd[3] == '\0' || cmd[3] == ' ' || cmd[3] == '\t')) {
+			continue;
 		}
 		
 		// get command name and args
@@ -29485,7 +29874,7 @@ void cmd_req_1()
 			}
 		}
 		
-		// check ECHO and REM command
+		// check ECHO command
 		if(_stricmp(prog, "ECHO") == 0) {
 			if(*args == '\0') {
 				USHORT lang = get_message_lang();
@@ -29536,7 +29925,14 @@ void cmd_req_1()
 				bat_echo = true;
 				continue;
 			}
-		} else if(_stricmp(prog, "REM") == 0) {
+		}
+		
+		// check SHIFT command
+		if(_stricmp(prog, "SHIFT") == 0) {
+			if(bat_sp >= 0) {
+				CUR_BAT->shift++;
+				UPDATE_BATCH_ARGS();
+			}
 			continue;
 		}
 		
@@ -29555,24 +29951,34 @@ void cmd_req_1()
 			char path[MAX_PATH] = {0};
 			if(msdos_search_command_file(prog, psp->env_seg, path, false)) {
 				if(check_file_extension(path, ".BAT")) {
-					if(bat_fp != NULL) {
-						msdos_file_handler_close(bat_fd);
-						fclose(bat_fp);
-						bat_fd = -1;
-						bat_fp = NULL;
+					if(!is_call) {
+						POP_BATCH();
 					}
-					if((bat_fd = msdos_open(msdos_short_path(path), _O_RDONLY, 0x00)) != -1) {
-						bat_fp = _fdopen(bat_fd, "r");
-					}
-					bat_echo = true;
-					memset(bat_args, 0, sizeof(bat_args));
-					my_strcpy_s(bat_args[0], sizeof(bat_args[0]), prog);
-					char args_copy[256];
-					my_strcpy_s(args_copy, sizeof(args_copy), args);
-					char* tok = my_strtok(args_copy, " \t");
-					for(int a = 1; a <= 9 && tok != NULL; a++) {
-						my_strcpy_s(bat_args[a], sizeof(bat_args[a]), tok);
-						tok = my_strtok(NULL, " \t");
+					if(bat_sp + 1 < MAX_BATCH_DEPTH) {
+						int fd = msdos_open(msdos_short_path(path), _O_RDONLY, 0x00);
+						if(fd != -1) {
+							FILE *fp = _fdopen(fd, "r");
+							if(fp != NULL) {
+								if(++bat_sp == 0) {
+									bat_echo = true;
+								}
+								CUR_BAT->fd = fd;
+								CUR_BAT->fp = fp;
+								CUR_BAT->shift = 0;
+								my_strcpy_s(CUR_BAT->raw_args, sizeof(CUR_BAT->raw_args), args);
+								memset(CUR_BAT->args, 0, sizeof(CUR_BAT->args));
+								my_strcpy_s(CUR_BAT->args[0], sizeof(CUR_BAT->args[0]), prog);
+								UPDATE_BATCH_ARGS();
+							} else {
+								msdos_file_handler_close(fd);
+								_close(fd);
+							}
+						}
+					} else {
+						const char *msg = "Too many nested batch files\r\n";
+						for(const char *ptr = msg; *ptr != '\0'; ptr++) {
+							msdos_putch(*ptr, 0x21, 0x0a);
+						}
 					}
 					continue;
 				} else {
@@ -29595,57 +30001,74 @@ void cmd_req_1()
 							if(*token == '>') { \
 								token++; \
 							} \
-							while(*token == ' ') { \
+							while(*token == ' ' || *token == '\t') { \
 								token++; \
 							} \
 							char *ptr = token; \
-							while(*ptr != ' ' && *ptr != '\r' && *ptr != '\0') { \
-								ptr++; \
+							bool in_quote = false; \
+							while(*ptr != '\r' && *ptr != '\0') { \
+								if(*ptr == '"') { \
+									in_quote = !in_quote; \
+								} else if(!in_quote && (*ptr == ' ' || *ptr == '\t' || *ptr == '<' || *ptr == '>' || *ptr == '|')) { \
+									break; \
+								} \
+								if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') { \
+									ptr += 2; \
+								} else { \
+									ptr++; \
+								} \
 							} \
 							*ptr = '\0'; \
 						}
 						
 						my_strcpy_s(tmp, sizeof(tmp), args);
 						
-						if((token = my_strstr(args, "0<")) != NULL || (token = my_strstr(args, "<")) != NULL) {
+						if((token = msdos_find_redir_op(args, "0<")) != NULL || (token = msdos_find_redir_op(args, "<")) != NULL) {
 							GET_FILE_PATH();
-							my_strcpy_s(pipe_stdin_path, sizeof(pipe_stdin_path), token);
+							my_strcpy_s(pipe_stdin_path, sizeof(pipe_stdin_path), msdos_remove_double_quote(token));
 							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
 						}
-						if((token = my_strstr(args, "1>")) != NULL || (token = my_strstr(args, ">")) != NULL) {
+						if((token = msdos_find_redir_op(args, "1>")) != NULL || (token = msdos_find_redir_op(args, ">")) != NULL) {
 							append_stdout = (strncmp(token,  "1>>", 3) == 0 || strncmp(token,  ">>", 2) == 0);
 							GET_FILE_PATH();
-							my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), token);
+							my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), msdos_remove_double_quote(token));
 							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
 						}
-						if((token = my_strstr(args, "2>")) != NULL) {
+						if((token = msdos_find_redir_op(args, "2>")) != NULL) {
 							append_stderr = (strncmp(token,  "2>>", 3) == 0);
 							GET_FILE_PATH();
-							my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), token);
+							my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), msdos_remove_double_quote(token));
 							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
 						}
 						#undef GET_FILE_PATH
 						
-						if((token = my_strstr(args, "0<")) != NULL) {
-							*token = '\0';
-						}
-						if((token = my_strstr(args, "1>")) != NULL) {
-							*token = '\0';
-						}
-						if((token = my_strstr(args, "2>")) != NULL) {
-							*token = '\0';
-						}
-						if((token = my_strstr(args, "<")) != NULL) {
-							*token = '\0';
-						}
-						if((token = my_strstr(args, ">")) != NULL) {
-							*token = '\0';
-						}
-						if((token = my_strstr(args, "|")) != NULL) {
-							*token = '\0';
-						}
-						while(*args == ' ' || *args == '\t') {
-							args++;
+						bool in_quote = false;
+						
+						for(char *ptr = args; *ptr != '\0'; ) {
+							if(*ptr == '"') {
+								in_quote = !in_quote;
+								ptr++;
+							} else if(!in_quote) {
+								if(*ptr == '<' || *ptr == '>' || *ptr == '|') {
+									*ptr = '\0';
+									break;
+								}
+								if((*ptr == '0' && *(ptr + 1) == '<') || ((*ptr == '1' || *ptr == '2') && *(ptr + 1) == '>')) {
+									if(ptr == args || *(ptr - 1) == ' ' || *(ptr - 1) == '\t') {
+										*ptr = '\0';
+										break;
+									}
+								}
+								if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') {
+									ptr += 2;
+								} else {
+									ptr++;
+								}
+							} else if(msdos_lead_byte_check((UINT8)*ptr) && *(ptr + 1) != '\0') {
+								ptr += 2;
+							} else {
+								ptr++;
+							}
 						}
 						int args_len = (int)strlen(args);
 						while(args_len > 0 && (args[args_len - 1] == ' ' || args[args_len - 1] == '\t')) {

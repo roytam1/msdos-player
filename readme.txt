@@ -1,5 +1,5 @@
 MS-DOS Player for Win32-x64 console
-								11/21/2026
+								11/27/2026
 
 ----- What's This
 
@@ -105,7 +105,8 @@ If you want to change the version number, please specify the option '-vX.XX'.
 	> msdos -v3.30 command.com
 
 If '-vX.XX' option is missing and you start COMMAND.COM, MS-DOS Player tries
-to get DOS version from COMMAND.COM of MS-DOS, PC-DOS, or Windows 95/98/Me.
+to get DOS version from COMMAND.COM of MS-DOS, PC-DOS, Windows 95/98/Me, or
+Windows NT4/2000/XP.
 
 NOTE: Windows version 4.10 is same as Windows 98.
 NOTE: DOS version 5.00 and true DOS version 5.50 are same as NTVDM.
@@ -197,10 +198,13 @@ in written field.
 	> msdos -e COMMAND.COM /E:1024
 
 The environment variable COMSPEC is not copied from the host Windows, and its
-value on the virtual table is always "C:\COMMAND.COM".
+value on the virtual table is usually "C:\COMMAND.COM", or if true DOS version
+is 5.50, its value is "C:\WINNT\SYSTEM32\COMMAND.COM".
 
-If a program tries to open the "C:\COMMAND.COM" file, the file is redirected
-to the path in the environment variable MSDOS_COMSPEC on the host Windows.
+If a program tries to open "C:\COMMAND.COM" or "C:\WINNT\SYSTEM32\COMMAND.COM",
+the file is redirected to the first-started COMMAND.COM file.
+If first-started program is not COMMAND.COM, redirected to the path specified
+in the environment variable MSDOS_COMSPEC on the host Windows.
 If MSDOS_COMSPEC is not defined, it is redirected to the COMMAND.COM file that
 does exist:
 
