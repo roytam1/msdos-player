@@ -9706,7 +9706,7 @@ int msdos_psp_get_file_table(int fd, int psp_seg)
 #define OPEN_STDOUT() { \
 	if(fstdout == NULL) { \
 		if(pipe_stdout_path[0] != '\0' && !msdos_is_device_path(pipe_stdout_path)) { \
-			fstdout = my_fopen(pipe_stdout_path, "w"); \
+			fstdout = my_fopen(pipe_stdout_path, append_stdout ? "a" : "w"); \
 		} \
 	} \
 }
@@ -9719,7 +9719,7 @@ int msdos_psp_get_file_table(int fd, int psp_seg)
 #define OPEN_STDERR() { \
 	if(fstderr == NULL) { \
 		if(pipe_stderr_path[0] != '\0' && !msdos_is_device_path(pipe_stderr_path)) { \
-			fstderr = my_fopen(pipe_stderr_path, "w"); \
+			fstderr = my_fopen(pipe_stderr_path, append_stderr ? "a" : "w"); \
 		} \
 	} \
 }
@@ -9730,7 +9730,7 @@ int msdos_psp_get_file_table(int fd, int psp_seg)
 	} \
 }
 
-void msdos_internal_command_chdrv(psp_t *parent_psp, char *command, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_chdrv(psp_t *parent_psp, char *command, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -9748,7 +9748,7 @@ void msdos_internal_command_chdrv(psp_t *parent_psp, char *command, const char *
 	}
 }
 
-void msdos_internal_command_chdir(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_chdir(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -9852,7 +9852,7 @@ void msdos_internal_command_chdir(psp_t *parent_psp, char *opt, const char *pipe
 	}
 }
 
-void msdos_internal_command_path(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_path(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -9939,7 +9939,7 @@ void msdos_internal_command_path(psp_t *parent_psp, char *opt, const char *pipe_
 	retval = 0x00;
 }
 
-void msdos_internal_command_set(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_set(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -10018,7 +10018,7 @@ void msdos_internal_command_set(psp_t *parent_psp, char *opt, const char *pipe_s
 	retval = 0x00;
 }
 
-void msdos_internal_command_truename(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_truename(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -10088,7 +10088,7 @@ void msdos_internal_command_truename(psp_t *parent_psp, char *opt, const char *p
 	}
 }
 
-void msdos_internal_command_type(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_type(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -10162,7 +10162,7 @@ void msdos_internal_command_type(psp_t *parent_psp, char *opt, const char *pipe_
 	}
 }
 
-void msdos_internal_command_ver(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, const char *pipe_stderr_path)
+void msdos_internal_command_ver(psp_t *parent_psp, char *opt, const char *pipe_stdout_path, bool append_stdout, const char *pipe_stderr_path, bool append_stderr)
 {
 	FILE *fstdout = NULL;
 	FILE *fstderr = NULL;
@@ -10291,6 +10291,8 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 	char pipe_stdin_path[MAX_PATH] = {0};
 	char pipe_stdout_path[MAX_PATH] = {0};
 	char pipe_stderr_path[MAX_PATH] = {0};
+	bool append_stdout = false;
+	bool append_stderr = false;
 	
 	int opt_ofs = (param->cmd_line.w.h << 4) + param->cmd_line.w.l;
 	int opt_len = mem[opt_ofs];
@@ -10407,10 +10409,13 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 					my_strcpy_s(tmp, sizeof(tmp), opt);
 					
 					#define GET_FILE_PATH() { \
-						if(token[0] != '>' && token[0] != '<') { \
+						if(*token != '>' && *token != '<') { \
 							token++; \
 						} \
 						token++; \
+						if(*token == '>') { \
+							token++; \
+						} \
 						while(*token == ' ') { \
 							token++; \
 						} \
@@ -10428,11 +10433,13 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 						my_strcpy_s(opt, sizeof(opt), tmp);
 					}
 					if((token = my_strstr(opt, "1>")) != NULL || (token = my_strstr(opt, ">")) != NULL) {
+						append_stdout = (strncmp(token,  "1>>", 3) == 0 || strncmp(token,  ">>", 2) == 0);
 						GET_FILE_PATH();
 						my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), token);
 						my_strcpy_s(opt, sizeof(opt), tmp);
 					}
 					if((token = my_strstr(opt, "2>")) != NULL) {
+						append_stderr = (strncmp(token,  "2>>", 3) == 0);
 						GET_FILE_PATH();
 						my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), token);
 						my_strcpy_s(opt, sizeof(opt), tmp);
@@ -10486,36 +10493,36 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 				
 				// changing drive and current directory in child process seems not to affect to DOS environment
 				if(((command[0] >= 'a' && command[0] <= 'z') || (command[0] >= 'A' && command[0] <= 'Z')) && command[1] == ':' && command[2] == '\0') {
-					msdos_internal_command_chdrv(parent_psp, command, pipe_stdout_path, pipe_stderr_path);
+					msdos_internal_command_chdrv(parent_psp, command, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 					return(0);
 				}
 				if(_stricmp(command, "CHDIR") == 0 || _stricmp(command, "CD") == 0) {
-					msdos_internal_command_chdir(parent_psp, opt, pipe_stdout_path, pipe_stderr_path);
+					msdos_internal_command_chdir(parent_psp, opt, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 					return(0);
 				}
 				// want to refer the environments in parent process
 				if(_stricmp(command, "PATH") == 0) {
-					msdos_internal_command_path(parent_psp, opt, pipe_stdout_path, pipe_stderr_path);
+					msdos_internal_command_path(parent_psp, opt, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 					return(0);
 				}
 				if(_stricmp(command, "SET") == 0) {
-					msdos_internal_command_set(parent_psp, opt, pipe_stdout_path, pipe_stderr_path);
+					msdos_internal_command_set(parent_psp, opt, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 					return(0);
 				}
 				if(my_access(path_tmp, 0) != 0) {
 					// want to display the short full path name
 					if(_stricmp(command, "TRUENAME") == 0) {
-						msdos_internal_command_truename(parent_psp, opt, pipe_stdout_path, pipe_stderr_path);
+						msdos_internal_command_truename(parent_psp, opt, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 						return(0);
 					}
 					// want to display a text file via INT 29h
 					if(_stricmp(command, "TYPE") == 0) {
-						msdos_internal_command_type(parent_psp, opt, pipe_stdout_path, pipe_stderr_path);
+						msdos_internal_command_type(parent_psp, opt, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 						return(0);
 					}
 					// want to display the DOS version
 					if(_stricmp(command, "VER") == 0) {
-						msdos_internal_command_ver(parent_psp, opt, pipe_stdout_path, pipe_stderr_path);
+						msdos_internal_command_ver(parent_psp, opt, pipe_stdout_path, append_stdout, pipe_stderr_path, append_stderr);
 						return(0);
 					}
 					// execute as 32bit command
@@ -10779,13 +10786,15 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 			}
 		}
 		if(pipe_stdout_path[0] != '\0') {
-			if(my_access(pipe_stdout_path, 0) == 0) {
+			if(!append_stdout && my_access(pipe_stdout_path, 0) == 0) {
 				MySetFileAttributesA(pipe_stdout_path, FILE_ATTRIBUTE_NORMAL);
 				MyDeleteFileA(pipe_stdout_path);
 			}
 //			if((fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE)) != -1) {
 			if(msdos_is_device_path(pipe_stdout_path)) {
 				fd = msdos_open_device(pipe_stdout_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+			} else if(append_stdout) {
+				fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_APPEND, _S_IREAD | _S_IWRITE);
 			} else {
 				fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
 			}
@@ -10796,13 +10805,15 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 			}
 		}
 		if(pipe_stderr_path[0] != '\0') {
-			if(my_access(pipe_stderr_path, 0) == 0) {
+			if(!append_stderr && my_access(pipe_stderr_path, 0) == 0) {
 				MySetFileAttributesA(pipe_stderr_path, FILE_ATTRIBUTE_NORMAL);
 				MyDeleteFileA(pipe_stderr_path);
 			}
 //			if((fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE)) != -1) {
 			if(msdos_is_device_path(pipe_stderr_path)) {
 				fd = msdos_open_device(pipe_stderr_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+			} else if(append_stderr) {
+				fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_APPEND, _S_IREAD | _S_IWRITE);
 			} else {
 				fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
 			}
@@ -25264,8 +25275,14 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 						dos_major_version = true_major_version = 8;
 						dos_minor_version = true_minor_version = 0;
 						break;
+					} else if(strncmp(s, "Microsoft(R) Windows NT DOS", 27) == 0) {
+						// Windows NT 4.0
+						dos_major_version = true_major_version = 5;
+						dos_minor_version = 0;
+						true_minor_version = 50;
+						break;
 					} else if(strncmp(s, "Microsoft(R) Windows DOS", 24) == 0) {
-						// Windows 2000
+						// Windows 2000, XP
 						dos_major_version = true_major_version = 5;
 						dos_minor_version = 0;
 						true_minor_version = 50;
@@ -29217,7 +29234,15 @@ void cmd_req_1()
 		}
 		// show prologue
 		for(int p = 0, ofs = (current_psp << 4) + PSP_SIZE; p < 0x10000; p++, ofs++) {
-			if(strncmp((const char *)(mem + ofs), "Microsoft(R) Windows DOS", 24) == 0) {
+			if(strncmp((const char *)(mem + ofs), "Microsoft(R) Windows NT DOS", 27) == 0) {
+				// Windows NT 4.0
+				int len = mem[ofs - 1];
+				for(const char* pp = (const char *)(mem + ofs); len; pp++, len--) {
+					msdos_putch(*pp, 0x21, 0x0a);
+				}
+				break;
+			} else if(strncmp((const char *)(mem + ofs), "Microsoft(R) Windows DOS", 24) == 0) {
+				// Windows 2000, XP
 				for(const char* pp = (const char *)(mem + ofs); *pp != '\0'; pp++) {
 					msdos_putch(*pp, 0x21, 0x0a);
 				}
@@ -29287,13 +29312,7 @@ void cmd_req_1()
 				exp[exp_idx] = '\0';
 				my_strcpy_s(line_input, sizeof(line_input), exp);
 			}
-			if(_stricmp(line_input, "ECHO OFF") == 0) {
-				bat_echo = false;
-				continue;
-			} else if(_stricmp(line_input, "ECHO ON") == 0) {
-				bat_echo = true;
-				continue;
-			} else if(_strnicmp(line_input, "REM", 3) == 0 && (line_input[3] == '\0' || line_input[3] == ' ' || line_input[3] == '\t')) {
+			if(_strnicmp(line_input, "REM", 3) == 0 && (line_input[3] == '\0' || line_input[3] == ' ' || line_input[3] == '\t')) {
 				continue;
 			}
 			
@@ -29398,14 +29417,16 @@ void cmd_req_1()
 				}
 			}
 		} else {
-			char path[MAX_PATH], prompt[MAX_PATH];
-			if(_getcwd(path, sizeof(path)) != NULL) {
-				my_snprintf(prompt, sizeof(prompt), "\r\n%s>", path);
-			} else {
-				my_snprintf(prompt, sizeof(prompt), "\r\n%c:\\>", 'A' + DataStruct->CurDrive);
-			}
-			for(const char* ptr = prompt; *ptr != '\0'; ptr++) {
-				msdos_putch(*ptr, 0x21, 0x0a);
+			if(bat_echo) {
+				char path[MAX_PATH], prompt[MAX_PATH];
+				if(_getcwd(path, sizeof(path)) != NULL) {
+					my_snprintf(prompt, sizeof(prompt), "\r\n%s>", path);
+				} else {
+					my_snprintf(prompt, sizeof(prompt), "\r\n%c:\\>", 'A' + DataStruct->CurDrive);
+				}
+				for(const char* ptr = prompt; *ptr != '\0'; ptr++) {
+					msdos_putch(*ptr, 0x21, 0x0a);
+				}
 			}
 			msdos_line_input();
 		}
@@ -29439,7 +29460,21 @@ void cmd_req_1()
 		char prog[MAX_PATH] = {0};
 		char *args = "";
 		int prog_len = 0;
-		while(prog_len < MAX_PATH - 1 && cmd[prog_len] != '\0' && cmd[prog_len] != ' ' && cmd[prog_len] != '\t' && cmd[prog_len] != '/' && cmd[prog_len] != '<' && cmd[prog_len] != '>' && cmd[prog_len] != '|') {
+		bool in_quote = false;
+		
+		while(prog_len < MAX_PATH - 1 && cmd[prog_len] != '\0') {
+			char c = cmd[prog_len];
+			if(c == '"') {
+				in_quote = !in_quote;
+			} else if(!in_quote) {
+				if(c == ' ' || c == '\t' || c == ',' || c == ';' || c == '=' || c == '/' || c == '<' || c == '>' || c == '|') {
+					break;
+				}
+			}
+			if(msdos_lead_byte_check((UINT8)c) && cmd[prog_len + 1] != '\0' && prog_len + 1 < MAX_PATH - 1) {
+				prog[prog_len] = cmd[prog_len];
+				prog_len++;
+			}
 			prog[prog_len] = cmd[prog_len];
 			prog[++prog_len] = '\0';
 		}
@@ -29448,6 +29483,61 @@ void cmd_req_1()
 			while(*args == ' ' || *args == '\t') {
 				args++;
 			}
+		}
+		
+		// check ECHO and REM command
+		if(_stricmp(prog, "ECHO") == 0) {
+			if(*args == '\0') {
+				USHORT lang = get_message_lang();
+				const char *msg = NULL;
+				if(lang == LANG_FRENCH) {
+					msg = bat_echo ? (const char*)echo_on_french : (const char*)echo_off_french;
+				} else if(lang == LANG_GERMAN) {
+					msg = bat_echo ? (const char*)echo_on_german : (const char*)echo_off_german;
+				} else if(lang == LANG_ITALIAN) {
+					msg = bat_echo ? (const char*)echo_on_italian : (const char*)echo_off_italian;
+				} else if(lang == LANG_DUTCH) {
+					msg = bat_echo ? (const char*)echo_on_dutch : (const char*)echo_off_dutch;
+				} else if(lang == LANG_DANISH) {
+					msg = bat_echo ? (const char*)echo_on_danish : (const char*)echo_off_danish;
+				} else if(lang == LANG_SWEDISH) {
+					msg = bat_echo ? (const char*)echo_on_swedish : (const char*)echo_off_swedish;
+				} else if(lang == LANG_FINNISH) {
+					msg = bat_echo ? (const char*)echo_on_finnish : (const char*)echo_off_finnish;
+				} else if(lang == LANG_RUSSIAN) {
+					msg = bat_echo ? (const char*)echo_on_russian : (const char*)echo_off_russian;
+				} else if(lang == LANG_SPANISH) {
+					msg = bat_echo ? (const char*)echo_on_spanish : (const char*)echo_off_spanish;
+				} else if(lang == LANG_PORTUGUESE) {
+					msg = bat_echo ? (const char*)echo_on_portuguese : (const char*)echo_off_portuguese;
+				} else if(lang == LANG_BRAZILIAN) {
+					msg = bat_echo ? (const char*)echo_on_brazilian : (const char*)echo_off_brazilian;
+				} else if(lang == LANG_JAPANESE) {
+					msg = bat_echo ? (const char*)echo_on_japanese : (const char*)echo_off_japanese;
+				} else if(lang == LANG_KOREAN) {
+					msg = bat_echo ? (const char*)echo_on_korean : (const char*)echo_off_korean;
+				} else if(lang == LANG_CHINESE) {
+					msg = bat_echo ? (const char*)echo_on_chinese : (const char*)echo_off_chinese;
+				} else if(lang == LANG_TAIWANESE) {
+					msg = bat_echo ? (const char*)echo_on_taiwanese : (const char*)echo_off_taiwanese;
+				} else if(lang == LANG_TAIWANESE_IBM5550) {
+					msg = taiwanese_from_big5_to_ibm5550(bat_echo ? (const char*)echo_on_taiwanese : (const char*)echo_off_taiwanese);
+				} else {
+					msg = bat_echo ? "ECHO is on\r\n" : "ECHO is off\r\n";
+				}
+				for(const char *ptr = msg; *ptr != '\0'; ptr++) {
+					msdos_putch(*ptr, 0x21, 0x0a);
+				}
+				continue;
+			} else if(_stricmp(args, "OFF") == 0) {
+				bat_echo = false;
+				continue;
+			} else if(_stricmp(args, "ON") == 0) {
+				bat_echo = true;
+				continue;
+			}
+		} else if(_stricmp(prog, "REM") == 0) {
+			continue;
 		}
 		
 		// check if this is internal command
@@ -29490,16 +29580,21 @@ void cmd_req_1()
 					char pipe_stdin_path[MAX_PATH] = {0};
 					char pipe_stdout_path[MAX_PATH] = {0};
 					char pipe_stderr_path[MAX_PATH] = {0};
+					bool append_stdout = false;
+					bool append_stderr = false;
 					char argv[2][MAX_PATH];
 					int argc = 0;
 					char tmp[MAX_PATH], *token;
 					
 					if(args[0] != '\0' && (my_strchr(args, '>') != NULL || my_strchr(args, '<') != NULL || my_strchr(args, '|') != NULL)) {
 						#define GET_FILE_PATH() { \
-							if(token[0] != '>' && token[0] != '<') { \
+							if(*token != '>' && *token != '<') { \
 								token++; \
 							} \
 							token++; \
+							if(*token == '>') { \
+								token++; \
+							} \
 							while(*token == ' ') { \
 								token++; \
 							} \
@@ -29518,11 +29613,13 @@ void cmd_req_1()
 							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
 						}
 						if((token = my_strstr(args, "1>")) != NULL || (token = my_strstr(args, ">")) != NULL) {
+							append_stdout = (strncmp(token,  "1>>", 3) == 0 || strncmp(token,  ">>", 2) == 0);
 							GET_FILE_PATH();
 							my_strcpy_s(pipe_stdout_path, sizeof(pipe_stdout_path), token);
 							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
 						}
 						if((token = my_strstr(args, "2>")) != NULL) {
+							append_stderr = (strncmp(token,  "2>>", 3) == 0);
 							GET_FILE_PATH();
 							my_strcpy_s(pipe_stderr_path, sizeof(pipe_stderr_path), token);
 							my_strcpy_s(args, sizeof(line_input) - (args - line_input), tmp);
@@ -29625,12 +29722,14 @@ void cmd_req_1()
 							}
 						}
 						if(pipe_stdout_path[0] != '\0') {
-							if(my_access(pipe_stdout_path, 0) == 0) {
+							if(!append_stdout && my_access(pipe_stdout_path, 0) == 0) {
 								MySetFileAttributesA(pipe_stdout_path, FILE_ATTRIBUTE_NORMAL);
 								MyDeleteFileA(pipe_stdout_path);
 							}
 							if(msdos_is_device_path(pipe_stdout_path)) {
 								fd = msdos_open_device(pipe_stdout_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+							} else if(append_stdout) {
+								fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_APPEND, _S_IREAD | _S_IWRITE);
 							} else {
 								fd = my_open(pipe_stdout_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
 							}
@@ -29641,12 +29740,14 @@ void cmd_req_1()
 							}
 						}
 						if(pipe_stderr_path[0] != '\0') {
-							if(my_access(pipe_stderr_path, 0) == 0) {
+							if(!append_stderr && my_access(pipe_stderr_path, 0) == 0) {
 								MySetFileAttributesA(pipe_stderr_path, FILE_ATTRIBUTE_NORMAL);
 								MyDeleteFileA(pipe_stderr_path);
 							}
 							if(msdos_is_device_path(pipe_stderr_path)) {
 								fd = msdos_open_device(pipe_stderr_path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+							} else if(append_stderr) {
+								fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_APPEND, _S_IREAD | _S_IWRITE);
 							} else {
 								fd = my_open(pipe_stderr_path, _O_WRONLY | _O_BINARY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
 							}
@@ -29694,15 +29795,13 @@ void cmd_req_1()
 			} else if(lang == LANG_TAIWANESE) {
 				msg = (const char*)bad_command_taiwanese;
 			} else if(lang == LANG_TAIWANESE_IBM5550) {
-				msg =  taiwanese_from_big5_to_ibm5550((const char*)bad_command_taiwanese);
+				msg = taiwanese_from_big5_to_ibm5550((const char*)bad_command_taiwanese);
 			} else {
-				msg = "Bad Command or file name";
+				msg = "Bad Command or file name\r\n";
 			}
 			for(const char* ptr = msg; *ptr != '\0'; ptr++) {
 				msdos_putch(*ptr, 0x21, 0x0a);
 			}
-			msdos_putch(0x0d, 0x21, 0x0a);
-			msdos_putch(0x0a, 0x21, 0x0a);
 			continue;
 		}
 		
