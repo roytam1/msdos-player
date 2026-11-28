@@ -5743,6 +5743,91 @@ bool msdos_is_subst_drive(int drv);
 const char *msdos_comspec_value(int env_seg);
 const char *msdos_comspec_path(int env_seg);
 
+// dummy routine initialization is moved here so that DUMMY_XXX will be defined before they are referred
+
+void msdos_dummy_routine_init()
+{
+	// IRQ 12 routine (mouse)
+#define DUMMY_IRQ_MOUSE 0x00
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 0] = 0xcd; // int 44h (dummy)
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 1] = 0x44;
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 2] = 0x9a; // call far mouse
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 3] = 0xff;
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 4] = 0xff;
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 5] = 0xff;
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 6] = 0xff;
+//	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 7] = 0xcd; // int 45h (dummy)
+//	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 8] = 0x45;
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 7] = 0xcd; // int 46h (dummy)
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 8] = 0x46;
+	mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 9] = 0xcf; // iret
+#define DUMMY_IRQ_MOUSE_SIZE 10
+	
+	// case map routine
+#define DUMMY_CASE_MAP (DUMMY_IRQ_MOUSE + DUMMY_IRQ_MOUSE_SIZE)
+	mem[DUMMY_TOP + DUMMY_CASE_MAP + 0] = 0xcd; // int 47h (dummy)
+	mem[DUMMY_TOP + DUMMY_CASE_MAP + 1] = 0x47;
+	mem[DUMMY_TOP + DUMMY_CASE_MAP + 2] = 0xcb; // retf
+#define DUMMY_CASE_MAP_SIZE 3
+	
+	// font read routine
+#define DUMMY_READ_FONT_IMG (DUMMY_CASE_MAP + DUMMY_CASE_MAP_SIZE)
+	mem[DUMMY_TOP + DUMMY_READ_FONT_IMG + 0] = 0xcd; // int 48h (dummy)
+	mem[DUMMY_TOP + DUMMY_READ_FONT_IMG + 1] = 0x48;
+	mem[DUMMY_TOP + DUMMY_READ_FONT_IMG + 2] = 0xcb; // retf
+#define DUMMY_READ_FONT_IMG_SIZE 3
+	
+	// error message read routine
+#define DUMMY_READ_ERR_MSG (DUMMY_READ_FONT_IMG + DUMMY_READ_FONT_IMG_SIZE)
+	mem[DUMMY_TOP + DUMMY_READ_ERR_MSG + 0] = 0xcd; // int 49h (dummy)
+	mem[DUMMY_TOP + DUMMY_READ_ERR_MSG + 1] = 0x49;
+	mem[DUMMY_TOP + DUMMY_READ_ERR_MSG + 2] = 0xcb; // retf
+#define DUMMY_READ_ERR_MSG_SIZE 3
+	
+	// dummy loop to wait BIOS/DOS service is done
+#define DUMMY_WAIT_SERVICE (DUMMY_READ_ERR_MSG + DUMMY_READ_ERR_MSG_SIZE)
+	mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 0] = 0xe6; // out f7h, al
+	mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 1] = 0xf7;
+	mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 2] = 0x78; // js/jns -4
+	mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 3] = 0xfc;
+	mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 4] = 0xcb; // retf
+#define DUMMY_WAIT_SERVICE_SIZE 5
+	
+	// IRQ 0 routine (system timer)
+#define DUMMY_IRQ_SYS_TIMER (DUMMY_WAIT_SERVICE + DUMMY_WAIT_SERVICE_SIZE)
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 0] = 0xcd; // int 1ch
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 1] = 0x1c;
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 2] = 0xea; // jmp far (IRET_TOP >> 4):0008
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 3] = 0x08;
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 4] = 0x00;
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 5] = ((IRET_TOP >> 4)     ) & 0xff;
+	mem[DUMMY_TOP + DUMMY_IRQ_SYS_TIMER + 6] = ((IRET_TOP >> 4) >> 8) & 0xff;
+#define DUMMY_IRQ_SYS_TIMER_SIZE 7
+	
+	// alter page map and call routine
+#define DUMMY_ALT_PAGE_MAP (DUMMY_IRQ_SYS_TIMER + DUMMY_IRQ_SYS_TIMER_SIZE)
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 0] = 0x9a; // call far
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 1] = 0xff;
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 2] = 0xff;
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 3] = 0xff;
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 4] = 0xff;
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 5] = 0xcd; // int 40h (dummy)
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 6] = 0x40;
+	mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 7] = 0xcb; // retf
+#define DUMMY_ALT_PAGE_MAP_SIZE 8
+	
+	// call int 29h routine
+#define DUMMY_INT_29H (DUMMY_ALT_PAGE_MAP + DUMMY_ALT_PAGE_MAP_SIZE)
+	mem[DUMMY_TOP + DUMMY_INT_29H + 0] = 0xcd; // int 29h
+	mem[DUMMY_TOP + DUMMY_INT_29H + 1] = 0x29;
+	mem[DUMMY_TOP + DUMMY_INT_29H + 2] = 0xcb; // retf
+#define DUMMY_INT_29H_SIZE 3
+	
+#if defined(_MSC_VER) && (_MSC_VER >= 1600)
+	static_assert((DUMMY_INT_29H + DUMMY_INT_29H_SIZE) <= DUMMY_SIZE, "DUMMY_SIZE not enough!");
+#endif
+}
+
 // process info
 
 process_t *msdos_process_info_create(UINT16 psp_seg, const char *path)
@@ -7753,8 +7838,8 @@ void msdos_putch_noredir(UINT8 data, unsigned int_num, UINT8 reg_ah)
 			UINT16 tmp_ax = CPU_AX;
 			UINT32 tmp_bx = CPU_BX; // BX may be destroyed by some versions of DOS 3.3
 			
-			// call int 29h routine is at fffc:0027
-			CPU_CALL_FAR(DUMMY_TOP >> 4, 0x0027);
+			// call int 29h routine is at DUMMY_TOP + DUMMY_INT_29H
+			CPU_CALL_FAR(DUMMY_TOP >> 4, DUMMY_INT_29H);
 			CPU_AL = data;
 			src_int_num = int_num;
 			
@@ -10452,21 +10537,20 @@ void cleanup_service_loop()
 
 void start_service_loop(LPTHREAD_START_ROUTINE lpStartAddress)
 {
+	// dummy loop to wait BIOS/DOS service is done is at DUMMY_TOP + DUMMY_WAIT_SERVICE
 	if(CPU_S_FLAG) {
 		CPU_SET_S_FLAG(0);
-		mem[DUMMY_TOP + 0x15] = 0x79;	// jns -4
+		mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 2] = 0x79;	// jns -4
 	} else {
 		CPU_SET_S_FLAG(1);
-		mem[DUMMY_TOP + 0x15] = 0x78;	// js -4
+		mem[DUMMY_TOP + DUMMY_WAIT_SERVICE + 2] = 0x78;	// js -4
 	}
-	
-	// dummy loop to wait BIOS/DOS service is done is at fffc:0013
 	UINT16 tmp_cs = CPU_CS;
 	UINT32 tmp_eip = CPU_EIP;
 	
 	prepare_service_loop();
 	
-	CPU_CALL_FAR(DUMMY_TOP >> 4, 0x0013);
+	CPU_CALL_FAR(DUMMY_TOP >> 4, DUMMY_WAIT_SERVICE);
 	in_service = true;
 	service_exit = false;
 	
@@ -10497,7 +10581,9 @@ void finish_service_loop()
 		}
 		in_service = false;
 	} else {
-		InputSleep(10);
+		// CPU must not be suspended so that timer interrupt can be fired
+//		InputSleep(10);
+		Sleep(10);
 	}
 }
 
@@ -10663,15 +10749,19 @@ int get_default_char_height()
 
 inline void pcbios_int_10h_00h()
 {
-	if(video_card_type == VIDEO_CARD_MDA) {
-		if((CPU_AL & 0x7f) != 0x07) {
-			return;
-		}
-	} else if(video_card_type == VIDEO_CARD_CGA) {
+	if(video_card_type == VIDEO_CARD_CGA) {
 		if((CPU_AL & 0x7f) != 0x00 &&
 		   (CPU_AL & 0x7f) != 0x01 &&
 		   (CPU_AL & 0x7f) != 0x02 &&
 		   (CPU_AL & 0x7f) != 0x03) {
+			return;
+		}
+	} else if(video_card_type == VIDEO_CARD_MDA) {
+		if((CPU_AL & 0x7f) != 0x07) {
+			return;
+		}
+	} else {
+		if((CPU_AL & 0x7f) == 0x07) {
 			return;
 		}
 	}
@@ -12293,11 +12383,20 @@ inline void pcbios_int_13h_41h()
 inline void pcbios_int_14h_00h()
 {
 	if(CPU_DX < 4) {
+#ifdef SUPPORT_FOSSIL
+		static const unsigned int fossil_rate[] = {19200, 38400, 300, 600, 1200, 2400, 4800, 9600};
+#endif
 		static const unsigned int rate[] = {110, 150, 300, 600, 1200, 2400, 4800, 9600};
 		UINT8 selector = sio_read(CPU_DX, 3);
 		selector &= ~0x3f;
 		selector |= CPU_AL & 0x1f;
-		UINT16 divisor = 115200 / rate[CPU_AL >> 5];
+		UINT16 divisor;
+#ifdef SUPPORT_FOSSIL
+		if(sio[CPU_DX].fossil) {
+			divisor = 115200 / fossil_rate[CPU_AL >> 5];
+		} else
+#endif
+		divisor = 115200 / rate[CPU_AL >> 5];
 		sio_write(CPU_DX, 3, selector | 0x80);
 		sio_write(CPU_DX, 0, divisor & 0xff);
 		sio_write(CPU_DX, 1, divisor >> 8);
@@ -12306,6 +12405,12 @@ inline void pcbios_int_14h_00h()
 		sio_write(CPU_DX, 3, selector);
 		CPU_AH = sio_read(CPU_DX, 5);
 		CPU_AL = sio_read(CPU_DX, 6);
+#ifdef SUPPORT_FOSSIL
+		if(sio[CPU_DX].fossil) {
+			CPU_AH = (CPU_AH & 0x7f);
+			CPU_AL = (CPU_AL & 0x80) | 0x08;
+		}
+#endif
 	} else {
 		CPU_AH = 0x80;
 	}
@@ -12314,6 +12419,36 @@ inline void pcbios_int_14h_00h()
 inline void pcbios_int_14h_01h()
 {
 	if(CPU_DX < 4) {
+#ifdef SUPPORT_FOSSIL
+		if(sio[CPU_DX].fossil) {
+			if(sio_port_number[CPU_DX] == 0) {
+				CPU_AH = 0x60; // THRE | TSRE
+				CPU_AL = (sio_read(CPU_DX, 6) & 0x80) | 0x08;
+				return;
+			}
+			// wait until send buffer is not full (no timeout in FOSSIL spec, or keep safety loop)
+			while(!msdos_exit) {
+				bool full = true;
+				EnterCriticalSection(&sio_mt[CPU_DX].csSendData);
+				if(sio[CPU_DX].send_buffer != NULL && !sio[CPU_DX].send_buffer_full()) {
+					sio[CPU_DX].send_buffer->write(CPU_AL);
+					sio[CPU_DX].line_stat_buf &= ~0x60;
+					full = false;
+				}
+				LeaveCriticalSection(&sio_mt[CPU_DX].csSendData);
+				if(!full) {
+					if(sio[CPU_DX].irq_enable & 0x02) {
+						sio_update_irq(CPU_DX);
+					}
+					break;
+				}
+				Sleep(0);
+			}
+			CPU_AH = (sio_read(CPU_DX, 5) & 0x7f);
+			CPU_AL = (sio_read(CPU_DX, 6) & 0x80) | 0x08;
+			return;
+		}
+#endif
 		// set dtr and rts
 		UINT8 modem_ctrl = sio_read(CPU_DX, 4);
 		if((modem_ctrl & 0x03) != 0x03) {
@@ -12326,7 +12461,7 @@ inline void pcbios_int_14h_01h()
 		}
 		if((CPU_AH & 0x30) == 0x30) {
 			// wait until send buffer is not full
-			while(((CPU_AH = sio_read(CPU_DX, 5)) & 0x20) != 0x20 && timeGetTime() < timeout) {
+			while(!msdos_exit && ((CPU_AH = sio_read(CPU_DX, 5)) & 0x20) != 0x20 && timeGetTime() < timeout) {
 				Sleep(0);
 			}
 			if((CPU_AH & 0x20) == 0x20) {
@@ -12351,6 +12486,28 @@ inline void pcbios_int_14h_01h()
 inline void pcbios_int_14h_02h()
 {
 	if(CPU_DX < 4) {
+#ifdef SUPPORT_FOSSIL
+		if(sio[CPU_DX].fossil) {
+			// wait until recv buffer is not empty (blocking)
+			while(!msdos_exit && (sio_read(CPU_DX, 5) & 0x01) != 0x01) {
+				if(sio_port_number[CPU_DX] == 0) {
+					update_console_input();
+					if(ctrl_break_pressed || ctrl_c_pressed) {
+						CPU_AL = 0x00;
+						CPU_AH = 0x80;
+						return;
+					}
+				}
+				Sleep(0);
+			}
+			UINT8 selector = sio_read(CPU_DX, 3);
+			sio_write(CPU_DX, 3, selector & ~0x80);
+			CPU_AL = sio_read(CPU_DX, 0);
+			sio_write(CPU_DX, 3, selector);
+			CPU_AH = 0x00;
+			return;
+		}
+#endif
 		// set dtr and clear rts
 		UINT8 modem_ctrl = sio_read(CPU_DX, 4);
 		if((modem_ctrl & 0x03) != 0x01) {
@@ -12363,7 +12520,7 @@ inline void pcbios_int_14h_02h()
 		}
 		if((CPU_AH & 0x20) == 0x20) {
 			// wait until recv buffer is not empty
-			while(((CPU_AH = sio_read(CPU_DX, 5)) & 0x01) != 0x01 && timeGetTime() < timeout) {
+			while(!msdos_exit && ((CPU_AH = sio_read(CPU_DX, 5)) & 0x01) != 0x01 && timeGetTime() < timeout) {
 				Sleep(0);
 			}
 			if((CPU_AH & 0x01) == 0x01) {
@@ -12391,6 +12548,12 @@ inline void pcbios_int_14h_03h()
 	if(CPU_DX < 4) {
 		CPU_AH = sio_read(CPU_DX, 5);
 		CPU_AL = sio_read(CPU_DX, 6);
+#ifdef SUPPORT_FOSSIL
+		if(sio[CPU_DX].fossil) {
+			CPU_AH = (CPU_AH & 0x7f);
+			CPU_AL = (CPU_AL & 0x80) | 0x08;
+		}
+#endif
 	} else {
 		CPU_AH = 0x80;
 	}
@@ -12399,6 +12562,22 @@ inline void pcbios_int_14h_03h()
 inline void pcbios_int_14h_04h()
 {
 	if(CPU_DX < 4) {
+#ifdef SUPPORT_FOSSIL
+		if(CPU_BX == 0x4f50/* && sio_port_number[CPU_DX] != 0*/) {
+			UINT8 mode = sio_read(CPU_DX, 4);
+			mode |= 0x01; // raise DTR
+			sio_write(CPU_DX, 4, mode);
+			CPU_AX = 0x1954;
+			CPU_BL = 0x1b;
+			CPU_BH = 0x05;
+			sio[CPU_DX].fossil = true;
+			sio[CPU_DX].flow_ctrl = 0x00;
+			sio[CPU_DX].prev_flow_ctrl = 0x00;
+			sio[CPU_DX].ctrl_c_check = false;
+			sio[CPU_DX].tx_disabled = false;
+			return;
+		}
+#endif
 		UINT8 selector = sio_read(CPU_DX, 3);
 		if(CPU_CH <= 0x03) {
 			selector = (selector & ~0x03) | CPU_CH;
@@ -12442,6 +12621,15 @@ inline void pcbios_int_14h_04h()
 inline void pcbios_int_14h_05h()
 {
 	if(CPU_DX < 4) {
+#ifdef SUPPORT_FOSSIL
+		if(sio[CPU_DX].fossil) {
+			sio[CPU_DX].fossil = false;
+			sio[CPU_DX].flow_ctrl = 0x00;
+			sio[CPU_DX].ctrl_c_check = false;
+			sio[CPU_DX].tx_disabled = false;
+			return;
+		}
+#endif
 		if(CPU_AL == 0x00) {
 			CPU_BL = sio_read(CPU_DX, 4);
 			CPU_AH = sio_read(CPU_DX, 5);
@@ -12457,6 +12645,384 @@ inline void pcbios_int_14h_05h()
 		CPU_AH = 0x80;
 	}
 }
+
+#ifdef SUPPORT_FOSSIL
+inline void pcbios_int_14h_06h()
+{
+	if(CPU_DX < 4/* && sio[CPU_DX].fossil*/) {
+		UINT8 mode = sio_read(CPU_DX, 4);
+		if(CPU_AL) {
+			mode |=  0x01;	// raise DTR
+		} else {
+			mode &= ~0x01;	// lower DTR
+		}
+		sio_write(CPU_DX, 4, mode);
+	}
+}
+
+inline void pcbios_int_14h_07h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		CPU_AL = 0x1c;	// timer tick interrupt vector
+		CPU_AH = 18;	// ticks per second (~18.2 Hz)
+		CPU_DX = 55;	// milliseconds per tick (~54.925 ms)
+	}
+}
+
+inline void pcbios_int_14h_08h()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		sio_wait_sending_complete(CPU_DX);
+	}
+}
+
+inline void pcbios_int_14h_09h()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		EnterCriticalSection(&sio_mt[CPU_DX].csSendData);
+		if(sio[CPU_DX].send_buffer != NULL) {
+			sio[CPU_DX].send_buffer->clear();
+		}
+		sio[CPU_DX].line_stat_buf |= 0x60;
+		LeaveCriticalSection(&sio_mt[CPU_DX].csSendData);
+		sio_update_irq(CPU_DX);
+	}
+}
+
+inline void pcbios_int_14h_0ah()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		EnterCriticalSection(&sio_mt[CPU_DX].csRecvData);
+		if(sio[CPU_DX].recv_buffer != NULL) {
+			sio[CPU_DX].recv_buffer->clear();
+		}
+		sio[CPU_DX].line_stat_buf &= ~0x01;
+		LeaveCriticalSection(&sio_mt[CPU_DX].csRecvData);
+		sio_update_irq(CPU_DX);
+	}
+}
+
+inline void pcbios_int_14h_0bh()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		if(sio_port_number[CPU_DX] == 0) {
+			CPU_AX = 0x0001;
+			return;
+		}
+		bool sent = false;
+		EnterCriticalSection(&sio_mt[CPU_DX].csSendData);
+		if(sio[CPU_DX].send_buffer != NULL && !sio[CPU_DX].send_buffer_full()) {
+			sio[CPU_DX].send_buffer->write(CPU_AL);
+			sio[CPU_DX].line_stat_buf &= ~0x60;
+			sent = true;
+		}
+		LeaveCriticalSection(&sio_mt[CPU_DX].csSendData);
+		
+		if(sent) {
+			if(sio[CPU_DX].irq_enable & 0x02) {
+				sio_update_irq(CPU_DX);
+			}
+			CPU_AX = 0x0001;
+		} else {
+			CPU_AX = 0x0000;
+		}
+	}
+}
+
+inline void pcbios_int_14h_0ch()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		EnterCriticalSection(&sio_mt[CPU_DX].csRecvData);
+		if(sio[CPU_DX].recv_buffer != NULL && !sio[CPU_DX].recv_buffer->empty()) {
+			CPU_AX = sio[CPU_DX].recv_buffer->read_not_remove(0) & 0xff;
+		} else {
+			CPU_AX = 0xffff;
+		}
+		LeaveCriticalSection(&sio_mt[CPU_DX].csRecvData);
+	}
+}
+
+inline void pcbios_int_16h_00h();
+inline void pcbios_int_16h_01h();
+
+inline void pcbios_int_14h_0dh()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		UINT8 z_flag = (UINT8)CPU_Z_FLAG;
+		pcbios_int_16h_01h();
+		if(!CPU_Z_FLAG) {
+			CPU_AH = 0x00;
+			pcbios_int_16h_00h();
+		} else {
+			CPU_AX = 0xffff;
+		}
+		CPU_SET_Z_FLAG(z_flag);
+	}
+}
+
+inline void pcbios_int_14h_0eh()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		CPU_AH = 0x00;
+		pcbios_int_16h_00h();
+	}
+}
+
+inline void pcbios_int_14h_0fh()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		EnterCriticalSection(&sio_mt[CPU_DX].csLineCtrl);
+		sio[CPU_DX].flow_ctrl = CPU_AL & 0x0f;
+		LeaveCriticalSection(&sio_mt[CPU_DX].csLineCtrl);
+	}
+}
+
+inline void pcbios_int_14h_10h()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		EnterCriticalSection(&sio_mt[CPU_DX].csLineCtrl);
+		sio[CPU_DX].ctrl_c_check = ((CPU_AL & 0x01) != 0);
+		sio[CPU_DX].tx_disabled  = ((CPU_AL & 0x02) == 0);
+		LeaveCriticalSection(&sio_mt[CPU_DX].csLineCtrl);
+	}
+}
+
+inline void pcbios_int_14h_11h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		UINT8 bh = CPU_BH;
+		CPU_BH = mem[0x462];
+		pcbios_int_10h_02h();
+		CPU_BH = bh;
+	}
+}
+
+inline void pcbios_int_14h_12h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		UINT8  bh = CPU_BH;
+		UINT16 cx = CPU_CX;
+		CPU_BH = mem[0x462];
+		pcbios_int_10h_03h();
+		CPU_BH = bh;
+		CPU_CX = cx;
+	}
+}
+
+inline void pcbios_int_14h_13h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		msdos_putch_noredir(CPU_AL, 0x21, 0x02);
+	}
+}
+
+inline void pcbios_int_14h_14h()
+{
+	// Enable/Disable Watchdog is not implemented because we shouldn't reboot the host PC :-(
+}
+
+inline void pcbios_int_14h_15h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		if(!restore_console_size) {
+			change_console_size(scr_width, scr_height);
+		}
+		pcbios_int_10h_0eh();
+	}
+}
+
+inline void pcbios_int_14h_16h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		int found = 0, empty = 0;
+		for(int i = 0, ofs = FOSSIL_TOP + 0x0a; i < 4; i++, ofs += 5) {
+			if(mem[ofs] != 0x9a) {
+				empty = ofs;
+			} else if(*(UINT16 *)(mem + ofs + 1) == CPU_DX && *(UINT16 *)(mem + ofs + 3) == CPU_ES) {
+				found = ofs;
+			}
+		}
+		if(CPU_AL == 0x00) {
+			if(found) {
+				mem[found] = mem[found + 1] = mem[found + 2] = mem[found + 3] = mem[found + 4] = 0x90; // nop
+				CPU_AX = 0x0000;
+			} else {
+				CPU_AX = 0x0001;
+			}
+		} else if(CPU_AL == 0x01) {
+			if(found) {
+				CPU_AX = 0x0000;
+			} else if(empty) {
+				mem[empty] = 0x9a; // call far
+				*(UINT16 *)(mem + empty + 1) = CPU_DX;
+				*(UINT16 *)(mem + empty + 3) = CPU_ES;
+				CPU_AX = 0x0000;
+			} else {
+				CPU_AX = 0x0001;
+			}
+		} else {
+			CPU_AX = 0x0001;
+		}
+	}
+}
+
+inline void pcbios_int_14h_17h()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		// exit MS-DOS Player instead of Reboot System
+		msdos_stat |= REQ_EXIT;
+	}
+}
+
+inline void pcbios_int_14h_18h()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		UINT16 count = 0;
+		UINT32 dest_addr = CPU_ES_BASE + CPU_DI;
+		
+		EnterCriticalSection(&sio_mt[CPU_DX].csRecvData);
+		if(sio[CPU_DX].recv_buffer != NULL) {
+			while(count < CPU_CX && !sio[CPU_DX].recv_buffer->empty()) {
+				UINT8 data = (UINT8)sio[CPU_DX].recv_buffer->read();
+				write_byte(dest_addr + count, data);
+				count++;
+			}
+			if(sio[CPU_DX].recv_buffer->empty()) {
+				sio[CPU_DX].line_stat_buf &= ~0x01;
+			} else {
+				sio[CPU_DX].line_stat_buf |=  0x01;
+			}
+		}
+		LeaveCriticalSection(&sio_mt[CPU_DX].csRecvData);
+		
+		if(sio[CPU_DX].irq_enable & 0x01) {
+			sio_update_irq(CPU_DX);
+		}
+		CPU_AX = count;
+	}
+}
+
+inline void pcbios_int_14h_19h()
+{
+	if(CPU_DX < 4 && sio[CPU_DX].fossil) {
+		UINT16 count = 0;
+		UINT32 src_addr = CPU_ES_BASE + CPU_DI;
+		
+		if(sio_port_number[CPU_DX] == 0) {
+			CPU_AX = CPU_CX;
+			return;
+		}
+		EnterCriticalSection(&sio_mt[CPU_DX].csSendData);
+		if(sio[CPU_DX].send_buffer != NULL) {
+			while(count < CPU_CX && !sio[CPU_DX].send_buffer_full()) {
+				UINT8 data = (UINT8)read_byte(src_addr + count);
+				sio[CPU_DX].send_buffer->write(data);
+				count++;
+			}
+			if(count > 0) {
+				sio[CPU_DX].line_stat_buf &= ~0x60;
+			}
+		}
+		LeaveCriticalSection(&sio_mt[CPU_DX].csSendData);
+		
+		if(count > 0 && (sio[CPU_DX].irq_enable & 0x02)) {
+			sio_update_irq(CPU_DX);
+		}
+		CPU_AX = count;
+	}
+}
+
+inline void pcbios_int_14h_1ah()
+{
+	if(CPU_DX < 4/* && sio[CPU_DX].fossil*/) {
+		UINT8 selector = sio_read(CPU_DX, 3);
+		if(CPU_AL) {
+			selector |=  0x40;	// start sending break
+		} else {
+			selector &= ~0x40;	// stop sending break
+		}
+		sio_write(CPU_DX, 3, selector);
+	}
+}
+
+inline void pcbios_int_14h_1bh()
+{
+	if((CPU_DX < 4 && sio[CPU_DX].fossil) || (CPU_DX == 0x00ff && (sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil))) {
+		int ch = (CPU_DX < 4) ? CPU_DX : 0;
+		
+		UINT8 baud_code = 0; // default 19200
+		if(sio[ch].divisor.w != 0) {
+			DWORD baud = 115200 / sio[ch].divisor.w;
+			if(baud >= 38400) {
+				baud_code = 1;
+			} else if(baud >= 19200){
+				baud_code = 0;
+			} else if(baud >= 9600) {
+				baud_code = 7;
+			} else if(baud >= 4800) {
+				baud_code = 6;
+			} else if(baud >= 2400) {
+				baud_code = 5;
+			} else if(baud >= 1200) {
+				baud_code = 4;
+			} else if(baud >= 600) {
+				baud_code = 3;
+			} else {
+				baud_code = 2;
+			}
+		}
+		
+		UINT16 recv_free = 0;
+		EnterCriticalSection(&sio_mt[ch].csRecvData);
+		if(sio[ch].recv_buffer != NULL) {
+			recv_free = (UINT16)min(sio[ch].recv_buffer->remain(), 0xffff);
+		}
+		LeaveCriticalSection(&sio_mt[ch].csRecvData);
+		
+		UINT16 send_free = 0;
+		EnterCriticalSection(&sio_mt[ch].csSendData);
+		if(sio[ch].send_buffer != NULL) {
+			send_free = (UINT16)min(sio[ch].send_buffer->remain(), 0xffff);
+		}
+		LeaveCriticalSection(&sio_mt[ch].csSendData);
+		
+		UINT8 info[19];
+		*(UINT16 *)(info + 0x00) = 19;
+		*(UINT8  *)(info + 0x02) = 5;
+		*(UINT8  *)(info + 0x03) = 0;
+		*(UINT16 *)(info + 0x04) = 0x1f;
+		*(UINT16 *)(info + 0x06) = FOSSIL_TOP >> 4;
+		*(UINT16 *)(info + 0x08) = SIO_BUFFER_SIZE;
+		*(UINT16 *)(info + 0x0a) = recv_free;
+		*(UINT16 *)(info + 0x0c) = SIO_BUFFER_SIZE;
+		*(UINT16 *)(info + 0x0e) = send_free;
+		*(UINT8  *)(info + 0x10) = mem[0x44a];
+		*(UINT8  *)(info + 0x11) = mem[0x484] + 1;
+		*(UINT8  *)(info + 0x12) = baud_code;
+		
+		CPU_AX = min(CPU_CX, 19);
+		memcpy(mem + CPU_ES_BASE + CPU_DI, info, CPU_AX);
+	}
+}
+
+inline void pcbios_int_14h_7eh()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		CPU_BL = CPU_AL;
+		CPU_AX = 0x1954;
+		CPU_DH = 0x00; // failed
+	}
+}
+
+inline void pcbios_int_14h_7fh()
+{
+	if(sio[0].fossil || sio[1].fossil || sio[2].fossil || sio[3].fossil) {
+		CPU_BL = CPU_AL;
+		CPU_AX = 0x1954;
+		CPU_DH = 0x00; // failed
+	}
+}
+#endif
 
 inline void pcbios_int_15h_23h()
 {
@@ -12530,9 +13096,9 @@ inline void pcbios_int_15h_50h()
 			CPU_AH = 0x06; // font is read only
 			CPU_SET_C_FLAG(1);
 		} else {
-			// dummy font read routine is at fffc:000d
+			// dummy font read routine is at DUMMY_TOP + DUMMY_READ_FONT_IMG
 			CPU_LOAD_SREG(CPU_ES_INDEX, DUMMY_TOP >> 4);
-			CPU_BX = 0x000d;
+			CPU_BX = DUMMY_READ_FONT_IMG;
 			CPU_AH = 0x00; // success
 		}
 		break;
@@ -15296,7 +15862,7 @@ int get_country_info(country_info_t *ci, LCID locale = LOCALE_USER_DEFAULT)
 	if(my_strchr(LCdata, 'H') != NULL) {
 		ci->time_format = 1;
 	}
-	ci->case_map.w.l = 0x000a; // dummy case map routine is at fffc:000a
+	ci->case_map.w.l = DUMMY_CASE_MAP; // dummy case map routine is at DUMMY_TOP + DUMMY_CASE_MAP
 	ci->case_map.w.h = DUMMY_TOP >> 4;
 	GetLocaleInfoA(locale, LOCALE_ICOUNTRY, LCdata, sizeof(LCdata));
 	return atoi(LCdata);
@@ -19102,9 +19668,9 @@ inline void msdos_int_2fh_12h()
 		} else if(CPU_DL == 0x01 || CPU_DL == 0x03 || CPU_DL == 0x05 || CPU_DL == 0x07) {
 			// DOS 5+ COMMAND.COM does not allow setting any of the addresses
 		} else if(CPU_DL == 0x08) {
-			// dummy parameter error message read routine is at fffc:0010
+			// dummy parameter error message read routine is at DUMMY_TOP + DUMMY_READ_ERR_MSG
 			CPU_LOAD_SREG(CPU_ES_INDEX, DUMMY_TOP >> 4);
-			CPU_DI = 0x0010;
+			CPU_DI = DUMMY_READ_ERR_MSG;
 		}
 		break;
 	case 0x2f:
@@ -20390,6 +20956,9 @@ inline void msdos_int_33h_0028h()
 	if(CPU_CX != 0) {
 		UINT8 tmp = CPU_AL;
 		CPU_AL = CPU_CL;
+		if(!restore_console_size) {
+			change_console_size(scr_width, scr_height);
+		}
 		pcbios_int_10h_00h();
 		CPU_AL = tmp;
 	}
@@ -20932,23 +21501,23 @@ inline void msdos_int_67h_56h()
 #endif
 		UINT16 handles[4], pages[4];
 		
-		// alter page map and call routine is at fffc:001f
+		// alter page map and call routine is at DUMMY_TOP + DUMMY_ALT_PAGE_MAP
 		if(!(call_seg == 0 && call_ofs == 0)) {
-			mem[DUMMY_TOP + 0x1f] = 0x9a;	// call far
-			mem[DUMMY_TOP + 0x20] = (call_ofs >> 0) & 0xff;
-			mem[DUMMY_TOP + 0x21] = (call_ofs >> 8) & 0xff;
-			mem[DUMMY_TOP + 0x22] = (call_seg >> 0) & 0xff;
-			mem[DUMMY_TOP + 0x23] = (call_seg >> 8) & 0xff;
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 0] = 0x9a;	// call far
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 1] = (call_ofs >> 0) & 0xff;
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 2] = (call_ofs >> 8) & 0xff;
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 3] = (call_seg >> 0) & 0xff;
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 4] = (call_seg >> 8) & 0xff;
 		} else {
 			// invalid call addr :-(
-			mem[DUMMY_TOP + 0x1f] = 0x90;	// nop
-			mem[DUMMY_TOP + 0x20] = 0x90;	// nop
-			mem[DUMMY_TOP + 0x21] = 0x90;	// nop
-			mem[DUMMY_TOP + 0x22] = 0x90;	// nop
-			mem[DUMMY_TOP + 0x23] = 0x90;	// nop
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 0] = 0x90;	// nop
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 1] = 0x90;	// nop
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 2] = 0x90;	// nop
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 3] = 0x90;	// nop
+			mem[DUMMY_TOP + DUMMY_ALT_PAGE_MAP + 4] = 0x90;	// nop
 		}
 		// do call far (push cs/ip) in old mapping
-		CPU_CALL_FAR(DUMMY_TOP >> 4, 0x001f);
+		CPU_CALL_FAR(DUMMY_TOP >> 4, DUMMY_ALT_PAGE_MAP);
 		
 		// get old mapping data
 #if 0
@@ -22401,6 +22970,32 @@ void msdos_syscall(unsigned num)
 		case 0x03: pcbios_int_14h_03h(); break;
 		case 0x04: pcbios_int_14h_04h(); break;
 		case 0x05: pcbios_int_14h_05h(); break;
+#ifdef SUPPORT_FOSSIL
+		case 0x06: pcbios_int_14h_06h(); break;
+		case 0x07: pcbios_int_14h_07h(); break;
+		case 0x08: pcbios_int_14h_08h(); break;
+		case 0x09: pcbios_int_14h_09h(); break;
+		case 0x0a: pcbios_int_14h_0ah(); break;
+		case 0x0b: pcbios_int_14h_0bh(); break;
+		case 0x0c: pcbios_int_14h_0ch(); break;
+		case 0x0d: pcbios_int_14h_0dh(); break;
+		case 0x0e: pcbios_int_14h_0eh(); break;
+		case 0x0f: pcbios_int_14h_0fh(); break;
+		case 0x10: pcbios_int_14h_10h(); break;
+		case 0x11: pcbios_int_14h_11h(); break;
+		case 0x12: pcbios_int_14h_12h(); break;
+		case 0x13: pcbios_int_14h_13h(); break;
+		case 0x14: pcbios_int_14h_14h(); break;
+		case 0x15: pcbios_int_14h_15h(); break;
+		case 0x16: pcbios_int_14h_16h(); break;
+		case 0x17: pcbios_int_14h_17h(); break;
+		case 0x18: pcbios_int_14h_18h(); break;
+		case 0x19: pcbios_int_14h_19h(); break;
+		case 0x1a: pcbios_int_14h_1ah(); break;
+		case 0x1b: pcbios_int_14h_1bh(); break;
+		case 0x7e: pcbios_int_14h_7eh(); break;
+		case 0x7f: pcbios_int_14h_7fh(); break;
+#endif
 		default:
 			unimplemented_14h("int %02Xh (AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X DS=%04X ES=%04X)\n", num, CPU_AX, CPU_BX, CPU_CX, CPU_DX, CPU_SI, CPU_DI, CPU_DS, CPU_ES);
 			break;
@@ -22542,6 +23137,11 @@ void msdos_syscall(unsigned num)
 	case 0x1b:
 		mem[0x471] = 0x00;
 		break;
+/*
+	case 0x1c:
+		// user timer service
+		break;
+*/
 	case 0x20:
 		try {
 			msdos_process_terminate(CPU_CS, retval, 1);
@@ -23092,13 +23692,13 @@ void msdos_syscall(unsigned num)
 			CPU_SI = CPU_CX * mouse.mickey.x / 8;
 			CPU_DI = CPU_DX * mouse.mickey.y / 8;
 			
-			mem[DUMMY_TOP + 0x02] = 0x9a;	// call far
-			mem[DUMMY_TOP + 0x03] = mouse.call_addr.w.l & 0xff;
-			mem[DUMMY_TOP + 0x04] = mouse.call_addr.w.l >> 8;
-			mem[DUMMY_TOP + 0x05] = mouse.call_addr.w.h & 0xff;
-			mem[DUMMY_TOP + 0x06] = mouse.call_addr.w.h >> 8;
-			mem[DUMMY_TOP + 0x07] = 0xcd;	// int 46h (dummy)
-			mem[DUMMY_TOP + 0x08] = 0x46;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 2] = 0x9a;	// call far
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 3] = mouse.call_addr.w.l & 0xff;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 4] = mouse.call_addr.w.l >> 8;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 5] = mouse.call_addr.w.h & 0xff;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 6] = mouse.call_addr.w.h >> 8;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 7] = 0xcd;	// int 46h (dummy)
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 8] = 0x46;
 			break;
 		}
 		for(int i = 0; i < 8; i++) {
@@ -23110,13 +23710,13 @@ void msdos_syscall(unsigned num)
 				CPU_SI = CPU_CX * mouse.mickey.x / 8;
 				CPU_DI = CPU_DX * mouse.mickey.y / 8;
 				
-				mem[DUMMY_TOP + 0x02] = 0x9a;	// call far
-				mem[DUMMY_TOP + 0x03] = mouse.call_addr_alt[i].w.l & 0xff;
-				mem[DUMMY_TOP + 0x04] = mouse.call_addr_alt[i].w.l >> 8;
-				mem[DUMMY_TOP + 0x05] = mouse.call_addr_alt[i].w.h & 0xff;
-				mem[DUMMY_TOP + 0x06] = mouse.call_addr_alt[i].w.h >> 8;
-				mem[DUMMY_TOP + 0x07] = 0xcd;	// int 46h (dummy)
-				mem[DUMMY_TOP + 0x08] = 0x46;
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 2] = 0x9a;	// call far
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 3] = mouse.call_addr_alt[i].w.l & 0xff;
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 4] = mouse.call_addr_alt[i].w.l >> 8;
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 5] = mouse.call_addr_alt[i].w.h & 0xff;
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 6] = mouse.call_addr_alt[i].w.h >> 8;
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 7] = 0xcd;	// int 46h (dummy)
+				mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 8] = 0x46;
 				break;
 			}
 		}
@@ -23128,23 +23728,23 @@ void msdos_syscall(unsigned num)
 			CPU_PUSH(data_3rd);
 			CPU_PUSH(0x0000);
 			
-			mem[DUMMY_TOP + 0x02] = 0x9a;	// call far
-			mem[DUMMY_TOP + 0x03] = mouse.call_addr_ps2.w.l & 0xff;
-			mem[DUMMY_TOP + 0x04] = mouse.call_addr_ps2.w.l >> 8;
-			mem[DUMMY_TOP + 0x05] = mouse.call_addr_ps2.w.h & 0xff;
-			mem[DUMMY_TOP + 0x06] = mouse.call_addr_ps2.w.h >> 8;
-			mem[DUMMY_TOP + 0x07] = 0xcd;	// int 45h (dummy)
-			mem[DUMMY_TOP + 0x08] = 0x45;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 2] = 0x9a;	// call far
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 3] = mouse.call_addr_ps2.w.l & 0xff;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 4] = mouse.call_addr_ps2.w.l >> 8;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 5] = mouse.call_addr_ps2.w.h & 0xff;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 6] = mouse.call_addr_ps2.w.h >> 8;
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 7] = 0xcd;	// int 45h (dummy)
+			mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 8] = 0x45;
 			break;
 		}
 		// invalid call addr :-(
-		mem[DUMMY_TOP + 0x02] = 0x90;	// nop
-		mem[DUMMY_TOP + 0x03] = 0x90;	// nop
-		mem[DUMMY_TOP + 0x04] = 0x90;	// nop
-		mem[DUMMY_TOP + 0x05] = 0x90;	// nop
-		mem[DUMMY_TOP + 0x06] = 0x90;	// nop
-		mem[DUMMY_TOP + 0x07] = 0xcd;	// int 46h (dummy)
-		mem[DUMMY_TOP + 0x08] = 0x46;
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 2] = 0x90;	// nop
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 3] = 0x90;	// nop
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 4] = 0x90;	// nop
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 5] = 0x90;	// nop
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 6] = 0x90;	// nop
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 7] = 0xcd;	// int 46h (dummy)
+		mem[DUMMY_TOP + DUMMY_IRQ_MOUSE + 8] = 0x46;
 		break;
 	case 0x45:
 		// end of PS/2 mouse BIOS
@@ -23223,6 +23823,9 @@ void msdos_syscall(unsigned num)
 		}
 		break;
 /*
+	case 0x5c:
+		// int 5ch is used for NetBIOS
+		break;
 	case 0x67:
 		// int 67h handler is in EMS device driver (EMMXXXX0) and it calls int 42h
 		// NOTE: some softwares get address of int 67h handler and recognize the address is in EMS device driver
@@ -23272,6 +23875,15 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	// so I comment-out some memset(), but don't remove them to clarify the intention of initialization
 	
 	// init memory
+	if(video_card_type != VIDEO_CARD_MDA) {
+		#ifdef SUPPORT_GRAPHIC_SCREEN
+			MEMORY_END = VGA_VRAM_TOP;
+		#else
+			MEMORY_END = TEXT_VRAM_TOP;
+		#endif
+	} else {
+		MEMORY_END = MDA_VRAM_TOP;
+	}
 #if 0
 	memset(mem, 0, sizeof(mem));
 #endif
@@ -23471,6 +24083,13 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	mem[IRET_TOP + IRET_SIZE + 5 * 128 + 5] = offset >> 16;
 	mem[IRET_TOP + IRET_SIZE + 5 * 128 + 6] = offset >> 24;
 	mem[IRET_TOP + IRET_SIZE + 5 * 128 + 7] = 0xcb;	// retf
+	
+#ifdef SUPPORT_FOSSIL
+	// dummy FOSSIL device
+	msdos_mcb_create(seg++, 'M', PSP_SYSTEM, FOSSIL_SIZE >> 4);
+	FOSSIL_TOP = seg << 4;
+	seg += FOSSIL_SIZE >> 4;
+#endif
 	
 	// dummy ATOK5 device
 	msdos_mcb_create(seg++, 'M', PSP_SYSTEM, ATOK_SIZE >> 4);
@@ -23798,15 +24417,19 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 		*(UINT16 *)(mem + 4 * i + 0) = (i <= 0x3f || (i >= 0x70 && i <= 0x77)) ? (IRET_SIZE + 5 * i) : i;
 		*(UINT16 *)(mem + 4 * i + 2) = (IRET_TOP >> 4);
 	}
-	*(UINT16 *)(mem + 4 * 0x08 + 0) = 0x0018;	// fffc:0018 IRQ 0 (system timer)
+	*(UINT16 *)(mem + 4 * 0x08 + 0) = DUMMY_IRQ_SYS_TIMER;	// IRQ 0 (system timer)
 	*(UINT16 *)(mem + 4 * 0x08 + 2) = DUMMY_TOP >> 4;
-	*(UINT16 *)(mem + 4 * 0x22 + 0) = 0x0000;	// ffff:0000 boot
+#ifdef SUPPORT_FOSSIL
+	*(UINT16 *)(mem + 4 * 0x1c + 0) = 0x000a;		// FOSSIL timer
+	*(UINT16 *)(mem + 4 * 0x1c + 2) = FOSSIL_TOP >> 4;
+#endif
+	*(UINT16 *)(mem + 4 * 0x22 + 0) = 0x0000;		// boot
 	*(UINT16 *)(mem + 4 * 0x22 + 2) = 0xffff;
-	*(UINT16 *)(mem + 4 * 0x67 + 0) = 0x0012;	// xxxx:0012 EMS
+	*(UINT16 *)(mem + 4 * 0x67 + 0) = 0x0012;		// EMS
 	*(UINT16 *)(mem + 4 * 0x67 + 2) = XMS_TOP >> 4;
-	*(UINT16 *)(mem + 4 * 0x6f + 0) = 0x0012;	// xxxx:0012 ATOK5
+	*(UINT16 *)(mem + 4 * 0x6f + 0) = 0x0012;		// ATOK5
 	*(UINT16 *)(mem + 4 * 0x6f + 2) = ATOK_TOP >> 4;
-	*(UINT16 *)(mem + 4 * 0x74 + 0) = 0x0000;	// fffc:0000 IRQ 12 (mouse)
+	*(UINT16 *)(mem + 4 * 0x74 + 0) = DUMMY_IRQ_MOUSE;	// IRQ 12 (mouse)
 	*(UINT16 *)(mem + 4 * 0x74 + 2) = DUMMY_TOP >> 4;
 	for(int i = 0x50; i < 0x60; i++) {		// DESQview wants 0x50-0x58 to point at the same address
 		*(UINT16 *)(mem + 4 * i + 0) = 0x0050;	// DOS/4GW wants two vectors pointing to the same address
@@ -23918,6 +24541,20 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 #endif
 	dos_info->ext_mem_size = (min(MAX_MEM, 0x4000000) - 0x100000) >> 10;
 	
+#ifdef SUPPORT_FOSSIL
+	// FOSSIL (int 1ch)
+	mem[FOSSIL_TOP + 0x06] = 0x54;
+	mem[FOSSIL_TOP + 0x07] = 0x19;
+	mem[FOSSIL_TOP + 0x08] = 0x1b;
+	mem[FOSSIL_TOP + 0x09] = 0x05;
+	mem[FOSSIL_TOP + 0x0a] = mem[FOSSIL_TOP + 0x0b] = mem[FOSSIL_TOP + 0x0c] = mem[FOSSIL_TOP + 0x0d] = mem[FOSSIL_TOP + 0x0e] = 0x90; // nop
+	mem[FOSSIL_TOP + 0x0f] = mem[FOSSIL_TOP + 0x10] = mem[FOSSIL_TOP + 0x11] = mem[FOSSIL_TOP + 0x12] = mem[FOSSIL_TOP + 0x13] = 0x90;
+	mem[FOSSIL_TOP + 0x14] = mem[FOSSIL_TOP + 0x15] = mem[FOSSIL_TOP + 0x16] = mem[FOSSIL_TOP + 0x17] = mem[FOSSIL_TOP + 0x18] = 0x90;
+	mem[FOSSIL_TOP + 0x19] = mem[FOSSIL_TOP + 0x1a] = mem[FOSSIL_TOP + 0x1b] = mem[FOSSIL_TOP + 0x1c] = mem[FOSSIL_TOP + 0x1d] = 0x90;
+	mem[FOSSIL_TOP + 0x1e] = 0xcf; // iret
+	sprintf((char *)(mem + FOSSIL_TOP + 0x1f), "FOSSIL Rev.5");
+#endif
+	
 	// ATOK5 (int 6fh)
 	device_t *atok_device = (device_t *)(mem + ATOK_TOP);
 	if(support_ems) {
@@ -23964,65 +24601,8 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	mem[XMS_TOP + 0x15] = 0xcb;	// retf
 	memcpy(mem + XMS_TOP + XMS_SIZE - sizeof(dummy_device_routine), dummy_device_routine, sizeof(dummy_device_routine));
 	
-	// IRQ 12 routine (mouse)
-	mem[DUMMY_TOP + 0x00] = 0xcd;	// int 44h (dummy)
-	mem[DUMMY_TOP + 0x01] = 0x44;
-	mem[DUMMY_TOP + 0x02] = 0x9a;	// call far mouse
-	mem[DUMMY_TOP + 0x03] = 0xff;
-	mem[DUMMY_TOP + 0x04] = 0xff;
-	mem[DUMMY_TOP + 0x05] = 0xff;
-	mem[DUMMY_TOP + 0x06] = 0xff;
-//	mem[DUMMY_TOP + 0x07] = 0xcd;	// int 45h (dummy)
-//	mem[DUMMY_TOP + 0x08] = 0x45;
-	mem[DUMMY_TOP + 0x07] = 0xcd;	// int 46h (dummy)
-	mem[DUMMY_TOP + 0x08] = 0x46;
-	mem[DUMMY_TOP + 0x09] = 0xcf;	// iret
-	
-	// case map routine
-	mem[DUMMY_TOP + 0x0a] = 0xcd;	// int 47h (dummy)
-	mem[DUMMY_TOP + 0x0b] = 0x47;
-	mem[DUMMY_TOP + 0x0c] = 0xcb;	// retf
-	
-	// font read routine
-	mem[DUMMY_TOP + 0x0d] = 0xcd;	// int 48h (dummy)
-	mem[DUMMY_TOP + 0x0e] = 0x48;
-	mem[DUMMY_TOP + 0x0f] = 0xcb;	// retf
-	
-	// error message read routine
-	mem[DUMMY_TOP + 0x10] = 0xcd;	// int 49h (dummy)
-	mem[DUMMY_TOP + 0x11] = 0x49;
-	mem[DUMMY_TOP + 0x12] = 0xcb;	// retf
-	
-	// dummy loop to wait BIOS/DOS service is done
-	mem[DUMMY_TOP + 0x13] = 0xe6;	// out f7h, al
-	mem[DUMMY_TOP + 0x14] = 0xf7;
-	mem[DUMMY_TOP + 0x15] = 0x78;	// js/jns -4
-	mem[DUMMY_TOP + 0x16] = 0xfc;
-	mem[DUMMY_TOP + 0x17] = 0xcb;	// retf
-	
-	// IRQ 0 routine (system timer)
-	mem[DUMMY_TOP + 0x18] = 0xcd;	// int 1ch
-	mem[DUMMY_TOP + 0x19] = 0x1c;
-	mem[DUMMY_TOP + 0x1a] = 0xea;	// jmp far (IRET_TOP >> 4):0008
-	mem[DUMMY_TOP + 0x1b] = 0x08;
-	mem[DUMMY_TOP + 0x1c] = 0x00;
-	mem[DUMMY_TOP + 0x1d] = ((IRET_TOP >> 4)     ) & 0xff;
-	mem[DUMMY_TOP + 0x1e] = ((IRET_TOP >> 4) >> 8) & 0xff;
-	
-	// alter page map and call routine
-	mem[DUMMY_TOP + 0x1f] = 0x9a;	// call far
-	mem[DUMMY_TOP + 0x20] = 0xff;
-	mem[DUMMY_TOP + 0x21] = 0xff;
-	mem[DUMMY_TOP + 0x22] = 0xff;
-	mem[DUMMY_TOP + 0x23] = 0xff;
-	mem[DUMMY_TOP + 0x24] = 0xcd;	// int 40h (dummy)
-	mem[DUMMY_TOP + 0x25] = 0x40;
-	mem[DUMMY_TOP + 0x26] = 0xcb;	// retf
-	
-	// call int 29h routine
-	mem[DUMMY_TOP + 0x27] = 0xcd;	// int 29h
-	mem[DUMMY_TOP + 0x28] = 0x29;
-	mem[DUMMY_TOP + 0x29] = 0xcb;	// retf
+	// init dummy routines
+	msdos_dummy_routine_init();
 	
 	// boot routine
 	mem[0xffff0 + 0x00] = 0xf4;	// halt to exit MS-DOS Player
@@ -25511,8 +26091,11 @@ void sio_init()
 	memset(sio_mt, 0, sizeof(sio_mt));
 	
 	for(int c = 0; c < 4; c++) {
-//		sio[c].send_buffer = new FIFO(SIO_BUFFER_SIZE);
+#ifdef SUPPORT_FOSSIL
+		sio[c].send_buffer = new FIFO(SIO_BUFFER_SIZE);
+#else
 		sio[c].send_buffer = new FIFO(16);
+#endif
 		sio[c].recv_buffer = new FIFO(SIO_BUFFER_SIZE);
 		
 		sio[c].divisor.w = 12;		// 115200Hz / 9600Baud
@@ -25524,6 +26107,10 @@ void sio_init()
 		sio[c].prev_modem_stat = 0x30;
 		sio[c].line_stat_buf = 0x60;	// send/recv buffers are empty
 		sio[c].irq_identify = 0x01;	// no pending IRQ
+#ifdef SUPPORT_UART
+		sio[c].fifo_enabled = false;
+		sio[c].rx_trigger_level = 1;
+#endif
 		
 		InitializeCriticalSection(&sio_mt[c].csSendData);
 		InitializeCriticalSection(&sio_mt[c].csRecvData);
@@ -25624,6 +26211,48 @@ void sio_write(int c, UINT32 addr, UINT8 data)
 			}
 		}
 		break;
+#ifdef SUPPORT_UART
+	case 2:
+		{
+			bool enable = ((data & 0x01) != 0);
+			if(sio[c].fifo_enabled != enable) {
+				sio[c].fifo_enabled = enable;
+				EnterCriticalSection(&sio_mt[c].csRecvData);
+				if(sio[c].recv_buffer != NULL) sio[c].recv_buffer->clear();
+				sio[c].line_stat_buf &= ~0x01;
+				LeaveCriticalSection(&sio_mt[c].csRecvData);
+				
+				EnterCriticalSection(&sio_mt[c].csSendData);
+				if(sio[c].send_buffer != NULL) sio[c].send_buffer->clear();
+				sio[c].line_stat_buf |= 0x60;
+				LeaveCriticalSection(&sio_mt[c].csSendData);
+			}
+			if(data & 0x02) {
+				EnterCriticalSection(&sio_mt[c].csRecvData);
+				if(sio[c].recv_buffer != NULL) sio[c].recv_buffer->clear();
+				sio[c].line_stat_buf &= ~0x01;
+				LeaveCriticalSection(&sio_mt[c].csRecvData);
+			}
+			if(data & 0x04) {
+				EnterCriticalSection(&sio_mt[c].csSendData);
+				if(sio[c].send_buffer != NULL) sio[c].send_buffer->clear();
+				sio[c].line_stat_buf |= 0x60;
+				LeaveCriticalSection(&sio_mt[c].csSendData);
+			}
+			if(sio[c].fifo_enabled) {
+				switch(data & 0xc0) {
+				case 0x00: sio[c].rx_trigger_level = 1;  break;
+				case 0x40: sio[c].rx_trigger_level = 4;  break;
+				case 0x80: sio[c].rx_trigger_level = 8;  break;
+				case 0xc0: sio[c].rx_trigger_level = 14; break;
+				}
+			} else {
+				sio[c].rx_trigger_level = 1;
+			}
+			sio_update_irq(c);
+		}
+		break;
+#endif
 	case 3:
 		{
 			UINT8 line_ctrl = data & 0x3f;
@@ -25705,7 +26334,11 @@ UINT8 sio_read(int c, UINT32 addr)
 			return(sio[c].irq_enable);
 		}
 	case 2:
+#ifdef SUPPORT_UART
+		return(sio[c].irq_identify | (sio[c].fifo_enabled ? 0xc0 : 0x00));
+#else
 		return(sio[c].irq_identify);
+#endif
 	case 3:
 		return(sio[c].selector);
 	case 4:
@@ -25721,7 +26354,7 @@ UINT8 sio_read(int c, UINT32 addr)
 			
 			if((sio[c].line_stat_buf & 0x60) == 0x00) {
 				EnterCriticalSection(&sio_mt[c].csSendData);
-				if(sio[c].send_buffer != NULL && !sio[c].send_buffer->full()) {
+				if(sio[c].send_buffer != NULL && !sio[c].send_buffer_full()) {
 					// transmitter holding register will be empty first
 					if(sio[c].irq_enable & 0x02) {
 						state_changed = true;
@@ -25776,7 +26409,7 @@ void sio_update(int c)
 {
 	if((sio[c].line_stat_buf & 0x60) == 0x00) {
 		EnterCriticalSection(&sio_mt[c].csSendData);
-		if(sio[c].send_buffer != NULL && !sio[c].send_buffer->full()) {
+		if(sio[c].send_buffer != NULL && !sio[c].send_buffer_full()) {
 			// transmitter holding/shift registers will be empty
 			sio[c].line_stat_buf |= 0x60;
 		}
@@ -25862,9 +26495,16 @@ DWORD WINAPI sio_thread(void *lpx)
 			bool comm_state_changed = false;
 			
 			EnterCriticalSection(&q->csLineCtrl);
-			if((p->prev_divisor != p->divisor.w || p->prev_line_ctrl != p->line_ctrl) && p->divisor.w != 0) {
+			if((p->prev_divisor != p->divisor.w || p->prev_line_ctrl != p->line_ctrl
+#ifdef SUPPORT_FOSSIL
+				|| p->prev_flow_ctrl != p->flow_ctrl
+#endif
+			) && p->divisor.w != 0) {
 				p->prev_divisor = p->divisor.w;
 				p->prev_line_ctrl = p->line_ctrl;
+#ifdef SUPPORT_FOSSIL
+				p->prev_flow_ctrl = p->flow_ctrl;
+#endif
 				comm_state_changed = true;
 			}
 			LeaveCriticalSection(&q->csLineCtrl);
@@ -25875,22 +26515,26 @@ DWORD WINAPI sio_thread(void *lpx)
 					DWORD baud = 115200 / p->prev_divisor;
 					dcb.BaudRate = 9600; // default
 					
-					if((dwSettableBaud & BAUD_075  ) && baud >= 75   ) dcb.BaudRate = 75;
-					if((dwSettableBaud & BAUD_110  ) && baud >= 110  ) dcb.BaudRate = 110;
+					if((dwSettableBaud & BAUD_075   ) && baud >= 75    ) dcb.BaudRate = 75;
+					if((dwSettableBaud & BAUD_110   ) && baud >= 110   ) dcb.BaudRate = 110;
 					// 134.5bps is not supported ???
-//					if((dwSettableBaud & BAUD_134_5) && baud >= 134.5) dcb.BaudRate = 134.5;
-					if((dwSettableBaud & BAUD_150  ) && baud >= 150  ) dcb.BaudRate = 150;
-					if((dwSettableBaud & BAUD_300  ) && baud >= 300  ) dcb.BaudRate = 300;
-					if((dwSettableBaud & BAUD_600  ) && baud >= 600  ) dcb.BaudRate = 600;
-					if((dwSettableBaud & BAUD_1200 ) && baud >= 1200 ) dcb.BaudRate = 1200;
-					if((dwSettableBaud & BAUD_1800 ) && baud >= 1800 ) dcb.BaudRate = 1800;
-					if((dwSettableBaud & BAUD_2400 ) && baud >= 2400 ) dcb.BaudRate = 2400;
-					if((dwSettableBaud & BAUD_4800 ) && baud >= 4800 ) dcb.BaudRate = 4800;
-					if((dwSettableBaud & BAUD_7200 ) && baud >= 7200 ) dcb.BaudRate = 7200;
-					if((dwSettableBaud & BAUD_9600 ) && baud >= 9600 ) dcb.BaudRate = 9600;
-//					if((dwSettableBaud & BAUD_14400) && baud >= 14400) dcb.BaudRate = 14400;
-//					if((dwSettableBaud & BAUD_19200) && baud >= 19200) dcb.BaudRate = 19200;
-//					if((dwSettableBaud & BAUD_38400) && baud >= 38400) dcb.BaudRate = 38400;
+//					if((dwSettableBaud & BAUD_134_5 ) && baud >= 134.5 ) dcb.BaudRate = 134.5;
+					if((dwSettableBaud & BAUD_150   ) && baud >= 150   ) dcb.BaudRate = 150;
+					if((dwSettableBaud & BAUD_300   ) && baud >= 300   ) dcb.BaudRate = 300;
+					if((dwSettableBaud & BAUD_600   ) && baud >= 600   ) dcb.BaudRate = 600;
+					if((dwSettableBaud & BAUD_1200  ) && baud >= 1200  ) dcb.BaudRate = 1200;
+					if((dwSettableBaud & BAUD_1800  ) && baud >= 1800  ) dcb.BaudRate = 1800;
+					if((dwSettableBaud & BAUD_2400  ) && baud >= 2400  ) dcb.BaudRate = 2400;
+					if((dwSettableBaud & BAUD_4800  ) && baud >= 4800  ) dcb.BaudRate = 4800;
+					if((dwSettableBaud & BAUD_7200  ) && baud >= 7200  ) dcb.BaudRate = 7200;
+					if((dwSettableBaud & BAUD_9600  ) && baud >= 9600  ) dcb.BaudRate = 9600;
+#ifdef SUPPORT_FOSSIL
+					if((dwSettableBaud & BAUD_14400 ) && baud >= 14400 ) dcb.BaudRate = 14400;
+					if((dwSettableBaud & BAUD_19200 ) && baud >= 19200 ) dcb.BaudRate = 19200;
+					if((dwSettableBaud & BAUD_38400 ) && baud >= 38400 ) dcb.BaudRate = 38400;
+					if((dwSettableBaud & BAUD_57600 ) && baud >= 57600 ) dcb.BaudRate = 57600;
+					if((dwSettableBaud & BAUD_115200) && baud >= 115200) dcb.BaudRate = 115200;
+#endif
 					
 					switch(p->prev_line_ctrl & 0x03) {
 					case 0x00: dcb.ByteSize = 5; break;
@@ -25920,7 +26564,11 @@ DWORD WINAPI sio_thread(void *lpx)
 						dcb.fOutxDsrFlow = FALSE;
 						dcb.fDtrControl = DTR_CONTROL_ENABLE;
 					}
+#ifdef SUPPORT_FOSSIL
+					if(sio_cts_flow_ctrl || (p->fossil && (p->prev_flow_ctrl & 0x02) != 0)) {
+#else
 					if(sio_cts_flow_ctrl) {
+#endif
 						dcb.fOutxCtsFlow = FALSE;//TRUE;
 						dcb.fRtsControl = p->prev_set_rts ? RTS_CONTROL_ENABLE : RTS_CONTROL_DISABLE;
 					} else {
@@ -25934,7 +26582,12 @@ DWORD WINAPI sio_thread(void *lpx)
 #endif
 					dcb.fDsrSensitivity = FALSE;//TRUE;
 					dcb.fTXContinueOnXoff = TRUE;
+#ifdef SUPPORT_FOSSIL
+					dcb.fOutX = (p->fossil && (p->prev_flow_ctrl & 0x01) != 0) ? TRUE : FALSE;
+					dcb.fInX  = (p->fossil && (p->prev_flow_ctrl & 0x08) != 0) ? TRUE : FALSE;
+#else
 					dcb.fOutX = dcb.fInX = FALSE;
+#endif
 					dcb.fErrorChar = FALSE;
 					dcb.fNull = FALSE;
 					dcb.fAbortOnError = FALSE;
@@ -25948,6 +26601,11 @@ DWORD WINAPI sio_thread(void *lpx)
 			}
 			
 			// set comm pins
+#ifdef SUPPORT_FOSSIL
+			bool cur_cts_flow_ctrl = sio_cts_flow_ctrl || (p->fossil && (p->prev_flow_ctrl & 0x02) != 0);
+#else
+			bool cur_cts_flow_ctrl = sio_cts_flow_ctrl;
+#endif
 			EnterCriticalSection(&q->csSetBreak);
 			if(p->prev_set_brk != p->set_brk) {
 				if(p->set_brk) {
@@ -25977,7 +26635,7 @@ DWORD WINAPI sio_thread(void *lpx)
 				p->prev_set_dtr = p->set_dtr;
 			}
 			if(p->prev_set_rts != p->set_rts) {
-				if(sio_cts_flow_ctrl) {
+				if(cur_cts_flow_ctrl) {
 					if(p->set_rts) {
 						EscapeCommFunction(hComm, SETRTS);
 					} else {
@@ -26000,7 +26658,7 @@ DWORD WINAPI sio_thread(void *lpx)
 						dwModemStat &= ~MS_DSR_ON;
 					}
 				}
-				if(!sio_cts_flow_ctrl) {
+				if(!cur_cts_flow_ctrl) {
 					if(p->prev_set_rts) {
 						dwModemStat |= MS_CTS_ON;
 					} else {
@@ -26053,8 +26711,11 @@ DWORD WINAPI sio_thread(void *lpx)
 				// check DSR and CTS by software to do flow control
 				if(p->prev_set_brk) suspended = true;
 				if(sio_dsr_flow_ctrl && !(p->modem_stat & 0x20)) suspended = true;
-				if(sio_cts_flow_ctrl && !(p->modem_stat & 0x10)) suspended = true;
+				if(cur_cts_flow_ctrl && !(p->modem_stat & 0x10)) suspended = true;
 			}
+#ifdef SUPPORT_FOSSIL
+			if(p->fossil && p->tx_disabled) suspended = true;
+#endif
 			if(!suspended) {
 				DWORD dwSend = 0;
 				DWORD dwWritten = 0;
@@ -26072,7 +26733,14 @@ DWORD WINAPI sio_thread(void *lpx)
 						if(p->recv_buffer != NULL) {
 							while(dwSend != 0 && !p->recv_buffer->full()) {
 								dwSend--;
-								p->recv_buffer->write(bytBuffer[dwWritten++]);
+								BYTE data = bytBuffer[dwWritten++];
+#ifdef SUPPORT_FOSSIL
+								if(p->fossil && p->ctrl_c_check && (data == 0x03 || data == 0x0b)) {
+									ctrl_c_detected = true;
+									continue;
+								}
+#endif
+								p->recv_buffer->write(data);
 							}
 						}
 						LeaveCriticalSection(&q->csRecvData);
@@ -26124,6 +26792,12 @@ DWORD WINAPI sio_thread(void *lpx)
 							EnterCriticalSection(&q->csRecvData);
 							if(p->recv_buffer != NULL) {
 								for(int i = 0; i < dwRead; i++) {
+#ifdef SUPPORT_FOSSIL
+									if(p->fossil && p->ctrl_c_check && (bytBuffer[i] == 0x03 || bytBuffer[i] == 0x0b)) {
+										ctrl_c_detected = true;
+										continue;
+									}
+#endif
 									p->recv_buffer->write(bytBuffer[i]);
 								}
 							}
@@ -26145,6 +26819,14 @@ DWORD WINAPI sio_thread(void *lpx)
 
 bool sio_wait_sending_complete(int c)
 {
+	if(sio_port_number[c] == 0) {
+		return(true);
+	}
+#ifdef SUPPORT_FOSSIL
+	bool cur_cts_flow_ctrl = sio_cts_flow_ctrl || (sio[c].fossil && (sio[c].prev_flow_ctrl & 0x02) != 0);
+#else
+	bool cur_cts_flow_ctrl = sio_cts_flow_ctrl;
+#endif
 	bool empty = true;
 	bool suspended = false;
 	
@@ -26154,17 +26836,20 @@ bool sio_wait_sending_complete(int c)
 		LeaveCriticalSection(&sio_mt[c].csSendData);
 		
 		if(!empty) {
-			if(sio_dsr_flow_ctrl || sio_cts_flow_ctrl) {
+			if(sio_dsr_flow_ctrl || cur_cts_flow_ctrl) {
 				EnterCriticalSection(&sio_mt[c].csModemStat);
 				if(sio_dsr_flow_ctrl && !(sio[c].modem_stat & 0x20)) suspended = true;
-				if(sio_cts_flow_ctrl && !(sio[c].modem_stat & 0x10)) suspended = true;
+				if(cur_cts_flow_ctrl && !(sio[c].modem_stat & 0x10)) suspended = true;
 				LeaveCriticalSection(&sio_mt[c].csModemStat);
 			}
 			EnterCriticalSection(&sio_mt[c].csSetBreak);
 			if(sio[c].prev_set_brk) suspended = true;
 			LeaveCriticalSection(&sio_mt[c].csSetBreak);
+#ifdef SUPPORT_FOSSIL
+			if(sio[c].fossil && sio[c].tx_disabled) suspended = true;
+#endif
 			
-			DWORD timeout = timeGetTime() + 1000;
+			DWORD timeout = timeGetTime() + 5000;
 			
 			while(!empty && !suspended && timeGetTime() < timeout) {
 				Sleep(10);
@@ -26173,15 +26858,18 @@ bool sio_wait_sending_complete(int c)
 				empty = sio[c].send_buffer->empty();
 				LeaveCriticalSection(&sio_mt[c].csSendData);
 				
-				if(sio_dsr_flow_ctrl || sio_cts_flow_ctrl) {
+				if(sio_dsr_flow_ctrl || cur_cts_flow_ctrl) {
 					EnterCriticalSection(&sio_mt[c].csModemStat);
 					if(sio_dsr_flow_ctrl && !(sio[c].modem_stat & 0x20)) suspended = true;
-					if(sio_cts_flow_ctrl && !(sio[c].modem_stat & 0x10)) suspended = true;
+					if(cur_cts_flow_ctrl && !(sio[c].modem_stat & 0x10)) suspended = true;
 					LeaveCriticalSection(&sio_mt[c].csModemStat);
 				}
 				EnterCriticalSection(&sio_mt[c].csSetBreak);
 				if(sio[c].prev_set_brk) suspended = true;
 				LeaveCriticalSection(&sio_mt[c].csSetBreak);
+#ifdef SUPPORT_FOSSIL
+				if(sio[c].fossil && sio[c].tx_disabled) suspended = true;
+#endif
 			}
 		}
 	}

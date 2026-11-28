@@ -1,5 +1,5 @@
 MS-DOS Player for Win32-x64 console
-								10/24/2026
+								11/15/2026
 
 ----- What's This
 
@@ -136,7 +136,8 @@ In this time, MS-DOS Player sets/gets RTS and CTS pins of the host's COM port.
 Otherwise, virtual RTS pin is internally connected to virtual CTS pin, and
 RTS pin of the host's COM port is always active.
 
-NOTE: The maximum baud rate is limited to 9600bps.
+The maximum baud rate is usually limited to 9600 in standard Serial I/O BIOS.
+FOSSIL driver Rev.5 is internally supported and 38400 baud can be selected.
 
 To enable a virtual ESC/P printer, please specify the option '-pe'.
 The virtual ESC/P printer will create an image of print content and the image
@@ -501,7 +502,7 @@ NOTE:
 ----- Memory Map
 
 000000H -	Conventional Memory (704KB)
-0B0000H -	MDA Text Video RAM (32KB)
+0B0000H -	MDA Text Video RAM or Conventional Memory(32KB)
 0B8000H -	CGA Text Video RAM (32KB)
 ----------
 0C0000H -	Upper Memory Block (224KB)
@@ -615,6 +616,33 @@ INT 14H		PC BIOS - Serial I/O
 	04H	Extended Initialize
 	0500H	Read Modem Control Register
 	0501H	Write Modem Control Register
+
+	04H	FOSSIL - Initialize Driver
+	05H	FOSSIL - Deinitialize Driver
+	06H	FOSSIL - Raise/Lower DTR
+	07H	FOSSIL - Return Timer Tick Parameters
+	08H	FOSSIL - Flush Output Buffer Waiting Till All Output is Done
+	09H	FOSSIL - Purge Output Buffer Throwing Away All Pending Output
+	0AH	FOSSIL - Purge Input Buffer Throwing Away All Pending Input
+	0BH	FOSSIL - Transmit No Wait
+	0CH	FOSSIL - Non-Destrictove Read Ahead
+	0DH	FOSSIL - Keyboard Read Without Wait
+	0EH	FOSSIL - Keyboard Read Witho Wait
+	0FH	FOSSIL - Enable/Disable Flow Control
+	10H	FOSSIL - Extended ^C/^K Checking and Transmit ON/OFF
+	11H	FOSSIL - Set Current Cursor Location
+	12H	FOSSIL - Read Current Cursor Location
+	13H	FOSSIL - Single Character ANSI Write to Screen
+	14H	FOSSIL - Enable or Disable Watchdog Processing
+	15H	FOSSIL - Write Character Tp Screen Using BIOS Support Routines
+	16H	FOSSIL - Insert/delete Function From Timer Tick Chain
+	17H	FOSSIL - Reboot System
+	18H	FOSSIL - Read Block
+	19H	FOSSIL - Write Block
+	1AH	FOSSIL - Break Begin or end
+	1BH	FOSSIL - Return Information About The Driver
+	7EH	FOSSIL - Install an External Application Function
+	7FH	FOSSIL - Remove an External Application Function
 
 INT 15H		PC BIOS
 
