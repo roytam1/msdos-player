@@ -1653,7 +1653,12 @@ typedef struct bop_next_cmd_s {
 #pragma pack()
 
 void bop_req(UINT8 *opcode);
-void cmd_req(char fnc);
+void dem_req(UINT8 func);
+#ifdef SUPPORT_XMS
+void xms_req(UINT8 func);
+#endif
+void cmd_req(UINT8 func);
+void misc_req(UINT8 func);
 
 /* ----------------------------------------------------------------------------
 	tables

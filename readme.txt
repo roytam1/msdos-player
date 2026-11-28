@@ -1,5 +1,5 @@
 MS-DOS Player for Win32-x64 console
-								11/27/2026
+								11/29/2026
 
 ----- What's This
 
@@ -1260,15 +1260,53 @@ Other BOP
 
 	C4H,C4H,12H	Get Memory Size BOP
 
+	C4H,C4H,50H	DOS Emulation BOP
+
+		00H	DEM Init / Check
+		01H	SUBST: Add Subst Drive
+		02H	SUBST: Delete Subst Drive
+		03H	SUBST: Query Subst Drive
+		04H	APPEND: Get Append Paths
+		05H	APPEND: Set Append Paths
+		06H	APPEND: Get State
+		07H	APPEND: Set State
+		08H	MEM: Get Extended / XMS / UMB Memory Info
+
+	C4H,C4H,52H	XMS BOP
+
 	C4H,C4H,54H	Command/Console BOP
 
 		00H	Kill the VDM
 		01H	Get New App to Start
+		02H	Get COMSPEC
+		03H	Save World
+		04H	Restore World
+		05H	Sync Environment
+		06H	Init Console / Standard Handles
 		07H	Check Binary Format
 		08H	Start External Command
+		09H	Get Init Info
 		0AH	Start Default 32-bit Command Interpreter
 		0BH	Set Exit Code
+		0CH	Get Standard Handle Info
+		0DH	Reinit Console
+		0EH	Get Startup / Autoexec Command Info
+		0FH	Check Binary Format
 		10H	Get Start Information
+		11H	Set Current Drive
+		12H	Get Current Drive
+		13H	Set Current Directory
+		14H	Get Current Directory
+
+	C4H,C4H,55H	Set Window Title BOP
+
+	C4H,C4H,57H	Misc / DOS Utility BOP
+
+		00H	Misc Init / Version Check
+		01H	Debug / Trace Hook Notification
+		02H	Query Memory Configuration
+		03H	Get Environment Variable
+		04H	Flush Console / Sync I/O
 
 	C4H,C4H,60H	NTVDM Get Version BOP
 
