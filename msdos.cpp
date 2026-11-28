@@ -273,6 +273,15 @@ UINT GetFileApisCP()
 #define GetFileApisCP() CP_OEMCP
 #endif
 
+bool msdos_is_legal_8dot3_name(const wchar_t *name, UINT uCodePage);
+void msdos_generate_8dot3_name(const wchar_t *long_name, wchar_t *short_name, UINT uCodePage, bool is_dir);
+inline void msdos_append_wide_path(wchar_t *base, size_t max_len, const wchar_t *part);
+inline bool msdos_need_to_resolve_path(LPCSTR lpFileName, UINT uCodePage);
+void msdos_resolve_generated_8dot3_path(const wchar_t *src_path, wchar_t *dst_path, size_t max_len, UINT uCodePage);
+void msdos_resolve_mb_path_to_wide(LPCSTR lpFileName, LPWSTR wcResolvedPath, size_t max_len, UINT uCodePage);
+inline bool msdos_is_unc_path(const char *path);
+char *msdos_strupr(char *str);
+
 int MyWideCharToMultiByte(UINT CodePage, DWORD dwFlags, LPCWCH lpWideCharStr, int cchWideChar, LPSTR lpMultiByteStr, int cbMultiByte, LPCCH lpDefaultChar, LPBOOL lpUsedDefaultChar)
 {
 	int nResult = 0;
@@ -312,29 +321,23 @@ UINT MyGetDriveType(int drv)
 
 HANDLE MyCreateFileA(LPCSTR lpFileName, DWORD dwDesiredAccess, DWORD dwShareMode, LPSECURITY_ATTRIBUTES lpSecurityAttributes, DWORD dwCreationDisposition, DWORD dwFlagsAndAttributes, HANDLE hTemplateFile)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(lpFileName, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(lpFileName, wcFilePath, MAX_PATH, uCodePage);
 		return CreateFileW(wcFilePath, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition, dwFlagsAndAttributes, hTemplateFile);
 	}
-#endif
 	return CreateFileA(lpFileName, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition, dwFlagsAndAttributes, hTemplateFile);
 }
 
 BOOL MyDeleteFileA(LPCSTR lpFileName)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(lpFileName, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(lpFileName, wcFilePath, MAX_PATH, uCodePage);
 		return DeleteFileW(wcFilePath);
 	}
-#endif
 	return DeleteFileA(lpFileName);
 }
 
@@ -345,7 +348,7 @@ HANDLE MyFindFirstFileA(LPCSTR lpFileName, LPWIN32_FIND_DATAA lpFindFileData)
 	wchar_t wcFileName[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
 	
-	MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcFileName, MAX_PATH);
+	msdos_resolve_mb_path_to_wide(lpFileName, wcFileName, MAX_PATH, uCodePage);
 	
 	if((hFind = FindFirstFileW(wcFileName, &fd)) != INVALID_HANDLE_VALUE) {
 		lpFindFileData->dwFileAttributes = fd.dwFileAttributes;
@@ -357,14 +360,25 @@ HANDLE MyFindFirstFileA(LPCSTR lpFileName, LPWIN32_FIND_DATAA lpFindFileData)
 		lpFindFileData->cFileName[0] = lpFindFileData->cAlternateFileName[0] = '\0';
 		
 		MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, fd.cFileName, -1, lpFindFileData->cFileName, MAX_PATH, NULL, NULL);
-		if(fd.cAlternateFileName[0]) {
+		if(fd.cAlternateFileName[0] != '\0') {
 			MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, fd.cAlternateFileName, -1, lpFindFileData->cAlternateFileName, 14, NULL, NULL);
+			// Check if cAlternateFileName contains invalid characters with current code page
+			if(my_strchr(lpFindFileData->cAlternateFileName, '?') != NULL) {
+				lpFindFileData->cAlternateFileName[0] = '\0';
+			}
 		}
 #ifdef USE_ACTIVE_CP_TO_FILE_APIS
+		// Check if cFileName is not legal as 8do3 name though cAlternateFileName is empty
+		if(lpFindFileData->cAlternateFileName[0] == '\0' && !msdos_is_legal_8dot3_name(fd.cFileName, uCodePage)) {
+			bool is_dir = ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+			msdos_generate_8dot3_name(fd.cFileName, wcFileName, uCodePage, is_dir);
+			MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcFileName, -1, lpFindFileData->cAlternateFileName, 14, NULL, NULL);
+		}
 		// Check if cFileName contains non-ANSI characters
-		if(uCodePage != uCodePageOEM && lpFindFileData->cAlternateFileName[0]) {
-			if(my_strchr(lpFindFileData->cFileName, '?') && my_strchr(lpFindFileData->cAlternateFileName, '?') == NULL) {
+		if(my_strchr(lpFindFileData->cFileName, '?')) {
+			if(lpFindFileData->cAlternateFileName[0] != '\0' && my_strchr(lpFindFileData->cAlternateFileName, '?') == NULL) {
 				my_strcpy_s(lpFindFileData->cFileName, sizeof(lpFindFileData->cFileName), lpFindFileData->cAlternateFileName);
+				lpFindFileData->cAlternateFileName[0] = '\0';
 			}
 		}
 #endif
@@ -376,6 +390,7 @@ BOOL MyFindNextFileA(HANDLE hFindFile, LPWIN32_FIND_DATAA lpFindFileData)
 {
 	BOOL bResult = FALSE;
 	WIN32_FIND_DATAW fd = {0};
+	wchar_t wcFileName[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
 	
 	if((bResult = FindNextFileW(hFindFile, &fd)) != 0) {
@@ -388,23 +403,31 @@ BOOL MyFindNextFileA(HANDLE hFindFile, LPWIN32_FIND_DATAA lpFindFileData)
 		lpFindFileData->cFileName[0] = lpFindFileData->cAlternateFileName[0] = '\0';
 		
 		MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, fd.cFileName, -1, lpFindFileData->cFileName, MAX_PATH, NULL, NULL);
-		if(fd.cAlternateFileName[0]) {
+		if(fd.cAlternateFileName[0] != '\0') {
 			MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, fd.cAlternateFileName, -1, lpFindFileData->cAlternateFileName, 14, NULL, NULL);
+			// Check if cAlternateFileName contains invalid characters with current code page
+			if(my_strchr(lpFindFileData->cAlternateFileName, '?') != NULL) {
+				lpFindFileData->cAlternateFileName[0] = '\0';
+			}
 		}
-		
 #ifdef USE_ACTIVE_CP_TO_FILE_APIS
+		// Check if cFileName is not legal as 8do3 name though cAlternateFileName is empty
+		if(lpFindFileData->cAlternateFileName[0] == '\0' && !msdos_is_legal_8dot3_name(fd.cFileName, uCodePage)) {
+			bool is_dir = ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+			msdos_generate_8dot3_name(fd.cFileName, wcFileName, uCodePage, is_dir);
+			MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcFileName, -1, lpFindFileData->cAlternateFileName, 14, NULL, NULL);
+		}
 		// Check if cFileName contains non-ANSI characters
-		if(uCodePage != uCodePageOEM && lpFindFileData->cAlternateFileName[0]) {
-			if(my_strchr(lpFindFileData->cFileName, '?') && my_strchr(lpFindFileData->cAlternateFileName, '?') == NULL) {
+		if(my_strchr(lpFindFileData->cFileName, '?')) {
+			if(lpFindFileData->cAlternateFileName[0] != '\0' && my_strchr(lpFindFileData->cAlternateFileName, '?') == NULL) {
 				my_strcpy_s(lpFindFileData->cFileName, sizeof(lpFindFileData->cFileName), lpFindFileData->cAlternateFileName);
+				lpFindFileData->cAlternateFileName[0] = '\0';
 			}
 		}
 #endif
 	}
 	return bResult;
 }
-
-bool msdos_is_unc_path(const char *path);
 
 BOOL MyGetSingleLevelLongName(LPCSTR lpszShortPath, LPSTR lpszLongName, DWORD ccBuffer)
 {
@@ -424,12 +447,21 @@ BOOL MyGetSingleLevelLongName(LPCSTR lpszShortPath, LPSTR lpszLongName, DWORD cc
 			return FALSE; // "\\SERVER\SHARE" or "\\SERVER\SHARE\"
 		}
 	}
-	HANDLE hFind;
-	WIN32_FIND_DATAA fd = {0};
-	if((hFind = MyFindFirstFileA(lpszShortPath, &fd)) != INVALID_HANDLE_VALUE) {
-		my_strcpy_s(lpszLongName, ccBuffer, fd.cFileName);
+	
+	UINT uCodePage = GetFileApisCP();
+	wchar_t wcResolvedPath[MAX_PATH];
+	msdos_resolve_mb_path_to_wide(lpszShortPath, wcResolvedPath, MAX_PATH, uCodePage);
+	
+	WIN32_FIND_DATAW fd = {0};
+	HANDLE hFind = FindFirstFileW(wcResolvedPath, &fd);
+	if(hFind != INVALID_HANDLE_VALUE) {
 		FindClose(hFind);
-		return TRUE;
+		BOOL used_default = FALSE;
+		char mb_name[MAX_PATH];
+		if(MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, fd.cFileName, -1, mb_name, MAX_PATH, NULL, &used_default) > 0 && !used_default && my_strchr(mb_name, '?') == NULL) {
+			my_strcpy_s(lpszLongName, ccBuffer, mb_name);
+			return TRUE;
+		}
 	}
 	return FALSE;
 }
@@ -493,12 +525,13 @@ DWORD MyOldGetLongPathNameA(LPCSTR lpszShortPath, LPSTR lpszLongPath, DWORD cchB
 
 DWORD MyGetLongPathNameA(LPCSTR lpszShortPath, LPSTR lpszLongPath, DWORD cchBuffer)
 {
+#if 0
 	char szTempPath[1024];
 	
 #ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	if(is_win2k_or_later && uCodePageOEM == GetFileApisCP())
+	if(is_win2k_or_later && uCodePageOEM == GetFileApisCP() && my_strstr(lpszShortPath, "~1") == NULL)
 #else
-	if(is_win2k_or_later)
+	if(is_win2k_or_later && my_strstr(lpszShortPath, "~1") == NULL)
 #endif
 	{
 		HMODULE hLibrary = NULL;
@@ -517,6 +550,7 @@ DWORD MyGetLongPathNameA(LPCSTR lpszShortPath, LPSTR lpszLongPath, DWORD cchBuff
 			}
 		}
 	}
+#endif
 	return MyOldGetLongPathNameA(lpszShortPath, lpszLongPath, cchBuffer);
 }
 
@@ -525,59 +559,47 @@ int my_access(const char *path, int mode);
 
 DWORD MyGetShortPathNameA(LPCSTR lpszLongPath, LPSTR lpszShortPath, DWORD cchBuffer)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
 	wchar_t wcLongPath[1024], wcShortPath[1024];
-	DWORD res;
 	UINT uCodePage = GetFileApisCP();
 	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, lpszLongPath, -1, wcLongPath, 1024);
-		
-		if((res = MyGetShortPathNameW(wcLongPath, wcShortPath, 1024)) != 0) {
-			MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcShortPath, -1, lpszShortPath, cchBuffer, NULL, NULL);
-			return res;
-		}
-	}
-#endif
-	char szTempPath[1024], szShortPath[1024];
-	LPSTR lpSeparator;
+	MultiByteToWideChar(uCodePage, 0, lpszLongPath, -1, wcLongPath, 1024);
 	
-	if(my_access(lpszLongPath, 0) == 0) {
-		return GetShortPathNameA(lpszLongPath, lpszShortPath, cchBuffer);
-	}
-	my_strcpy_s(szTempPath, sizeof(szTempPath), lpszLongPath);
-	lpSeparator = my_strrchr(szTempPath, '\\');
-	if(lpSeparator != NULL && *(lpSeparator + 1) == '\0') {
-		LPSTR lpTemp = lpSeparator;
-		*lpSeparator = '\0';
-		lpSeparator = my_strrchr(szTempPath, '\\');
-		*lpTemp = '\\';
-	}
-	if(lpSeparator != NULL) {
-		int nPos = lpSeparator - szTempPath;
-		if(nPos == 0 || (nPos == 2 && szTempPath[1] == ':')) {
-			return GetShortPathNameA(lpszLongPath, lpszShortPath, cchBuffer);
-		}
-		*lpSeparator = '\0';
-		DWORD dwResult = MyGetShortPathNameA(szTempPath, szShortPath, 1024);
-		*lpSeparator = '\\';
-		if(dwResult) {
-			my_strcpy_s(lpszShortPath, cchBuffer, szShortPath);
-			my_strcat_s(lpszShortPath, cchBuffer, "\\");
-			my_strcat_s(lpszShortPath, cchBuffer, lpSeparator + 1);
+	if(MyGetShortPathNameW(wcLongPath, wcShortPath, 1024) != 0) {
+		if(MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcShortPath, -1, lpszShortPath, cchBuffer, NULL, NULL) != 0) {
 			return (DWORD)strlen(lpszShortPath);
 		}
 	}
-	return GetShortPathNameA(lpszLongPath, lpszShortPath, cchBuffer);
+	return 0;
 }
 
-DWORD MyGetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
+static DWORD MyGetShortPathNameW_sub(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
 {
+	typedef DWORD (WINAPI *GetShortPathNameWFunction)(LPCWSTR, LPWSTR, DWORD);
+	static GetShortPathNameWFunction lpfnGetShortPathNameW = NULL;
+	static bool initialized = false;
+	
+	if(!initialized) {
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
+		if(hLibrary) {
+			lpfnGetShortPathNameW = reinterpret_cast<GetShortPathNameWFunction>(::GetProcAddress(hLibrary, "GetShortPathNameW"));
+		}
+		initialized = true;
+	}
+	if(!lpfnGetShortPathNameW) {
+		// Windows NT 3.1 fallback
+		DWORD len = (DWORD)wcslen(lpszLongPath);
+		if(len + 1 > cchBuffer) {
+			return len + 1;
+		}
+		my_wcscpy_s(lpszShortPath, cchBuffer, lpszLongPath);
+		return len;
+	}
+	
 	wchar_t szTempPath[1024], szShortPath[1024];
 	LPWSTR lpSeparator;
 	
 	if(_waccess(lpszLongPath, 0) == 0) {
-		return GetShortPathNameW(lpszLongPath, lpszShortPath, cchBuffer);
+		return lpfnGetShortPathNameW(lpszLongPath, lpszShortPath, cchBuffer);
 	}
 	my_wcscpy_s(szTempPath, array_length(szTempPath), lpszLongPath);
 	lpSeparator = wcsrchr(szTempPath, L'\\');
@@ -590,10 +612,10 @@ DWORD MyGetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchB
 	if(lpSeparator != NULL) {
 		int nPos = lpSeparator - szTempPath;
 		if(nPos == 0 || (nPos == 2 && szTempPath[1] == L':')) {
-			return GetShortPathNameW(lpszLongPath, lpszShortPath, cchBuffer);
+			return lpfnGetShortPathNameW(lpszLongPath, lpszShortPath, cchBuffer);
 		}
 		*lpSeparator = L'\0';
-		DWORD dwResult = MyGetShortPathNameW(szTempPath, szShortPath, 1024);
+		DWORD dwResult = MyGetShortPathNameW_sub(szTempPath, szShortPath, 1024);
 		*lpSeparator = L'\\';
 		if(dwResult) {
 			my_wcscpy_s(lpszShortPath, cchBuffer, szShortPath);
@@ -602,28 +624,97 @@ DWORD MyGetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchB
 			return (DWORD)wcslen(lpszShortPath);
 		}
 	}
-	return GetShortPathNameW(lpszLongPath, lpszShortPath, cchBuffer);
+	return lpfnGetShortPathNameW(lpszLongPath, lpszShortPath, cchBuffer);
+}
+
+DWORD MyGetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
+{
+	wchar_t resolved_input[1024], os_short[1024], result[1024] = {0}, resolved_progress[1024] = {0};
+	UINT uCodePage = GetFileApisCP();
+	
+	msdos_resolve_generated_8dot3_path(lpszLongPath, resolved_input, array_length(resolved_input), uCodePage);
+	
+	DWORD res = MyGetShortPathNameW_sub(resolved_input, os_short, array_length(os_short));
+	if(res == 0 || res >= array_length(os_short)) {
+		return res;
+	}
+	
+	wchar_t *p = os_short;
+	if(p[0] != L'\0' && p[1] == L':') {
+		result[0] = p[0];
+		result[1] = L':';
+		result[2] = L'\0';
+		p += 2;
+		if(*p == L'\\' || *p == L'/') {
+			my_wcscat_s(result, array_length(result), L"\\");
+			p++;
+		}
+	} else if((p[0] == L'\\' || p[0] == L'/') && (p[1] == L'\\' || p[1] == L'/')) {
+		my_wcscpy_s(lpszShortPath, cchBuffer, os_short);
+		return res;
+	} else if(*p == L'\\' || *p == L'/') {
+		my_wcscpy_s(result, array_length(result), L"\\");
+		p++;
+	}
+	my_wcscpy_s(resolved_progress, array_length(resolved_progress), result);
+	
+	size_t os_len = wcslen(os_short);
+	bool has_trailing_slash = (os_len > 3 && (os_short[os_len - 1] == L'\\' || os_short[os_len - 1] == L'/'));
+	
+	while(*p != L'\0') {
+		while(*p == L'\\' || *p == L'/') {
+			p++;
+		}
+		if(*p == L'\0') {
+			break;
+		}
+		wchar_t *next_sep = wcspbrk(p, L"\\/");
+		if(next_sep != NULL) {
+			*next_sep = L'\0';
+		}
+		msdos_append_wide_path(resolved_progress, array_length(resolved_progress), p);
+		
+		wchar_t part[MAX_PATH];
+		if(wcscmp(p, L".") != 0 && wcscmp(p, L"..") != 0 && !msdos_is_legal_8dot3_name(p, uCodePage)) {
+			bool is_dir = (next_sep != NULL) || has_trailing_slash;
+			if(!is_dir) {
+				DWORD attr = GetFileAttributesW(resolved_progress);
+				if(attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+					is_dir = true;
+				}
+			}
+			msdos_generate_8dot3_name(p, part, uCodePage, is_dir);
+		} else {
+			my_wcscpy_s(part, MAX_PATH, p);
+		}
+		msdos_append_wide_path(result, array_length(result), part);
+		
+		if(next_sep == NULL) {
+			break;
+		}
+		p = next_sep + 1;
+	}
+	if(has_trailing_slash && !my_wcstr_endswith(result, L'\\')) {
+		my_wcscat_s(result, array_length(result), L"\\");
+	}
+	DWORD out_len = (DWORD)wcslen(result);
+	if(out_len + 1 >= cchBuffer) {
+		return 0;
+	}
+	my_wcscpy_s(lpszShortPath, cchBuffer, result);
+	return out_len;
 }
 
 DWORD MyGetFullPathNameA(LPCSTR lpFileName, DWORD nBufferLength, LPSTR lpBuffer, LPSTR *lpFilePart)
 {
 	DWORD dwResult = 0;
 	UINT uCodePage = GetFileApisCP();
-	
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	if(uCodePage == uCodePageOEM)
-#endif
-	{
-		if((dwResult = GetFullPathNameA(lpFileName, nBufferLength, lpBuffer, lpFilePart)) != 0 && my_strchr(lpBuffer, '?') == NULL) {
-			return dwResult;
-		}
-	}
 	wchar_t wcFileName[MAX_PATH];
 	wchar_t wcBuffer[MAX_PATH];
 	wchar_t wcShortPath[MAX_PATH];
 	char szShortPath[MAX_PATH];
 	
-	MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcFileName, MAX_PATH);
+	msdos_resolve_mb_path_to_wide(lpFileName, wcFileName, MAX_PATH, uCodePage);
 	if(GetFullPathNameW(wcFileName, MAX_PATH, wcBuffer, NULL) != 0 && MyGetShortPathNameW(wcBuffer, wcShortPath, MAX_PATH) != 0) {
 		MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcShortPath, -1, szShortPath, MAX_PATH, NULL, NULL);
 		if((dwResult = MyOldGetLongPathNameA(szShortPath, lpBuffer, nBufferLength)) == 0) {
@@ -647,20 +738,6 @@ DWORD MyGetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 {
 	DWORD dwResult = 0;
 	UINT uCodePage = GetFileApisCP();
-	
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	if(uCodePage == uCodePageOEM)
-#endif
-	{
-		if((dwResult = GetModuleFileNameA(hModule, lpFilename, nSize)) != 0 && my_strchr(lpFilename, '?') == NULL) {
-			char tmp[MAX_PATH], *p;
-			while((p = my_strstr(lpFilename, "\\.\\")) != NULL) {
-				my_strcpy_s(tmp, sizeof(tmp), p + 2);
-				my_strcpy_s(p, nSize - (p - lpFilename), tmp);
-			}
-			return dwResult;
-		}
-	}
 	wchar_t wcFilename[MAX_PATH];
 	wchar_t wcShortPath[MAX_PATH];
 	wchar_t *p;
@@ -685,64 +762,65 @@ DWORD MyGetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 
 UINT MyGetTempFileNameA(LPCSTR lpPathName, LPCSTR lpPrefixString, UINT uUnique, LPSTR lpTempFileName)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcPathName[MAX_PATH];
-	wchar_t wcPrefixString[MAX_PATH];
-	wchar_t wcTempFileName[MAX_PATH];
-	UINT uResult;
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, lpPathName, -1, wcPathName, MAX_PATH);
+	if(msdos_need_to_resolve_path(lpPathName, uCodePage)) {
+		wchar_t wcPathName[MAX_PATH];
+		wchar_t wcPrefixString[MAX_PATH];
+		wchar_t wcTempFileName[MAX_PATH];
+		wchar_t wcShortTempFileName[MAX_PATH];
+		UINT uResult;
+		
+		msdos_resolve_mb_path_to_wide(lpPathName, wcPathName, MAX_PATH, uCodePage);
 		MultiByteToWideChar(uCodePage, 0, lpPrefixString, -1, wcPrefixString, MAX_PATH);
 		if((uResult = GetTempFileNameW(wcPathName, wcPrefixString, uUnique, wcTempFileName)) != 0) {
-			MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcTempFileName, -1, lpTempFileName, MAX_PATH, NULL, NULL);
+			if(MyGetShortPathNameW(wcTempFileName, wcShortTempFileName, MAX_PATH) != 0) {
+				MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcShortTempFileName, -1, lpTempFileName, MAX_PATH, NULL, NULL);
+			} else {
+				MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, wcTempFileName, -1, lpTempFileName, MAX_PATH, NULL, NULL);
+			}
 		}
 		return uResult;
 	}
-#endif
 	return GetTempFileNameA(lpPathName, lpPrefixString, uUnique, lpTempFileName);
 }
 
 DWORD MyGetFileAttributesA(LPCSTR lpFileName)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(lpFileName, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(lpFileName, wcFilePath, MAX_PATH, uCodePage);
 		return GetFileAttributesW(wcFilePath);
 	}
-#endif
 	return GetFileAttributesA(lpFileName);
 }
 
 BOOL MySetFileAttributesA(LPCSTR lpFileName, DWORD dwFileAttributes)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(lpFileName, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(lpFileName, wcFilePath, MAX_PATH, uCodePage);
 		return SetFileAttributesW(wcFilePath, dwFileAttributes);
 	}
-#endif
 	return SetFileAttributesA(lpFileName, dwFileAttributes);
 }
 
 BOOL MyGetVolumePathNameW(LPCWSTR lpszFileName, LPWSTR lpszVolumePathName, DWORD cchBufferLength)
 {
-	HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
-	if(hLibrary) {
-		typedef BOOL(WINAPI *GetVolumePathNameWFunction)(LPCWSTR, LPWSTR, DWORD);
-		GetVolumePathNameWFunction lpfnGetVolumePathNameW = reinterpret_cast<GetVolumePathNameWFunction>(::GetProcAddress(hLibrary, "GetVolumePathNameW"));
-		BOOL result = FALSE;
-		if(lpfnGetVolumePathNameW) {
-			result = lpfnGetVolumePathNameW(lpszFileName, lpszVolumePathName, cchBufferLength);
+	typedef BOOL(WINAPI *GetVolumePathNameWFunction)(LPCWSTR, LPWSTR, DWORD);
+	static GetVolumePathNameWFunction lpfnGetVolumePathNameW = NULL;
+	static bool initialized = false;
+	
+	if(!initialized) {
+		HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
+		if(hLibrary) {
+			lpfnGetVolumePathNameW = reinterpret_cast<GetVolumePathNameWFunction>(::GetProcAddress(hLibrary, "GetVolumePathNameW"));
 		}
-		return result;
+		initialized = true;
+	}
+	if(lpfnGetVolumePathNameW) {
+		return lpfnGetVolumePathNameW(lpszFileName, lpszVolumePathName, cchBufferLength);
 	}
 	return FALSE;
 }
@@ -753,7 +831,7 @@ BOOL MyGetVolumePathNameA(LPCSTR lpszFileName, LPSTR lpszVolumePathName, DWORD c
 	wchar_t wcFileName[MAX_PATH];
 	wchar_t wcVolumePathName[MAX_PATH];
 	
-	MultiByteToWideChar(uCodePage, 0, lpszFileName, -1, wcFileName, MAX_PATH);
+	msdos_resolve_mb_path_to_wide(lpszFileName, wcFileName, MAX_PATH, uCodePage);
 	
 	if(MyGetVolumePathNameW(wcFileName, wcVolumePathName, MAX_PATH)) {
 		WideCharToMultiByte(uCodePage, 0, wcVolumePathName, -1, lpszVolumePathName, cchBufferLength, NULL, NULL);
@@ -818,46 +896,31 @@ const char *MyGetVolumePathNameA(LPCSTR lpRootPathName)
 
 int my_access(const char *path, int mode)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, path, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(path, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(path, wcFilePath, MAX_PATH, uCodePage);
 		return _waccess(wcFilePath, mode);
 	}
-#endif
 	return _access(path, mode);
 }
 
 FILE *my_fopen(const char *filename, const char *mode)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
-	wchar_t wcMode[32];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, filename, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(filename, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		wchar_t wcMode[32];
+		msdos_resolve_mb_path_to_wide(filename, wcFilePath, MAX_PATH, uCodePage);
 		MultiByteToWideChar(uCodePage, 0, mode, -1, wcMode, 32);
 		return _wfopen(wcFilePath, wcMode);
 	}
-#endif
 	return fopen(filename, mode);
 }
 
 char *my_getdcwd(int drive, char *buffer, int maxlen)
 {
 	UINT uCodePage = GetFileApisCP();
-	
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	if(uCodePage == uCodePageOEM)
-#endif
-	{
-		if(_getdcwd(drive, buffer, maxlen) != NULL && my_strchr(buffer, '?') == NULL) {
-			return buffer;
-		}
-	}
 	wchar_t wcBuffer[MAX_PATH];
 	wchar_t wcShortPath[MAX_PATH];
 	char szShortPath[MAX_PATH];
@@ -875,15 +938,6 @@ char *my_getdcwd(int drive, char *buffer, int maxlen)
 char *my_getcwd(char *buffer,int maxlen)
 {
 	UINT uCodePage = GetFileApisCP();
-	
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	if(uCodePage == uCodePageOEM)
-#endif
-	{
-		if(_getcwd(buffer, maxlen) != NULL && my_strchr(buffer, '?') == NULL) {
-			return buffer;
-		}
-	}
 	wchar_t wcBuffer[MAX_PATH];
 	wchar_t wcShortPath[MAX_PATH];
 	char szShortPath[MAX_PATH];
@@ -900,116 +954,98 @@ char *my_getcwd(char *buffer,int maxlen)
 
 int my_open(const char *filename, int oflag)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, filename, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(filename, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(filename, wcFilePath, MAX_PATH, uCodePage);
 		return _wopen(wcFilePath, oflag);
 	}
-#endif
 	return _open(filename, oflag);
 }
 
 int my_open(const char *filename, int oflag, int pmode)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, filename, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(filename, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(filename, wcFilePath, MAX_PATH, uCodePage);
 		return _wopen(wcFilePath, oflag, pmode);
 	}
-#endif
 	return _open(filename, oflag, pmode);
 }
 
 int my_rename(const char *oldname, const char *newname)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcOldName[MAX_PATH], wcNewName[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, oldname, -1, wcOldName, MAX_PATH);
-		MultiByteToWideChar(uCodePage, 0, newname, -1, wcNewName, MAX_PATH);
+	if(msdos_need_to_resolve_path(oldname, uCodePage) || msdos_need_to_resolve_path(newname, uCodePage)) {
+		wchar_t wcOldName[MAX_PATH], wcNewName[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(oldname, wcOldName, MAX_PATH, uCodePage);
+		msdos_resolve_mb_path_to_wide(newname, wcNewName, MAX_PATH, uCodePage);
 		return _wrename(wcOldName, wcNewName);
 	}
-#endif
 	return rename(oldname, newname);
 }
 
 int my_remove(const char *path)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, path, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(path, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(path, wcFilePath, MAX_PATH, uCodePage);
 		return _wremove(wcFilePath);
 	}
-#endif
 	return remove(path);
 }
 
 int my_chdir(const char *dirname)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, dirname, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(dirname, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(dirname, wcFilePath, MAX_PATH, uCodePage);
 		return _wchdir(wcFilePath);
 	}
-#endif
 	return _chdir(dirname);
 }
 
 int my_mkdir(const char *dirname)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, dirname, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(dirname, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(dirname, wcFilePath, MAX_PATH, uCodePage);
 		return _wmkdir(wcFilePath);
 	}
-#endif
 	return _mkdir(dirname);
 }
 
 int my_rmdir(const char *dirname)
 {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-	wchar_t wcFilePath[MAX_PATH];
 	UINT uCodePage = GetFileApisCP();
-	
-	if(uCodePage != uCodePageOEM) {
-		MultiByteToWideChar(uCodePage, 0, dirname, -1, wcFilePath, MAX_PATH);
+	if(msdos_need_to_resolve_path(dirname, uCodePage)) {
+		wchar_t wcFilePath[MAX_PATH];
+		msdos_resolve_mb_path_to_wide(dirname, wcFilePath, MAX_PATH, uCodePage);
 		return _wrmdir(wcFilePath);
 	}
-#endif
 	return _rmdir(dirname);
 }
 
 HWND MyImmGetDefaultIMEWnd(HWND hWnd)
 {
 	if(is_winxp_or_later) {
-		HMODULE hLibrary = LoadLibraryA("Imm32.dll");
-		if(hLibrary) {
-			typedef HWND (WINAPI* ImmGetDefaultIMEWndFunction)(HWND);
-			ImmGetDefaultIMEWndFunction lpfnImmGetDefaultIMEWnd = reinterpret_cast<ImmGetDefaultIMEWndFunction>(::GetProcAddress(hLibrary, "ImmGetDefaultIMEWnd"));
-			HWND hResult = 0;
-			if(lpfnImmGetDefaultIMEWnd) {
-				hResult = lpfnImmGetDefaultIMEWnd(hWnd);
+		typedef HWND (WINAPI* ImmGetDefaultIMEWndFunction)(HWND);
+		static ImmGetDefaultIMEWndFunction lpfnImmGetDefaultIMEWnd = NULL;
+		static bool initialized = false;
+		
+		if(!initialized) {
+			HMODULE hLibrary = LoadLibraryA("Imm32.dll");
+			if(hLibrary) {
+				lpfnImmGetDefaultIMEWnd = reinterpret_cast<ImmGetDefaultIMEWndFunction>(::GetProcAddress(hLibrary, "ImmGetDefaultIMEWnd"));
 			}
-			FreeLibrary(hLibrary);
-			return hResult;
+			initialized = true;
+		}
+		if(lpfnImmGetDefaultIMEWnd) {
+			return lpfnImmGetDefaultIMEWnd(hWnd);
 		}
 	}
 	return 0;
@@ -5812,10 +5848,10 @@ void msdos_putch_tmp(UINT8 data, unsigned int_num, UINT8 reg_ah);
 const char *msdos_short_path(const char *path);
 const char *msdos_short_full_path(const char *path);
 const char *msdos_short_full_dir(const char *path);
-bool msdos_is_valid_drive(int drv);
-bool msdos_is_removable_drive(int drv);
-bool msdos_is_cdrom_drive(int drv);
-bool msdos_is_remote_drive(int drv);
+inline bool msdos_is_valid_drive(int drv);
+inline bool msdos_is_removable_drive(int drv);
+inline bool msdos_is_cdrom_drive(int drv);
+inline bool msdos_is_remote_drive(int drv);
 bool msdos_is_subst_drive(int drv);
 const char *msdos_comspec_value(int env_seg);
 const char *msdos_comspec_path(int env_seg);
@@ -6968,27 +7004,27 @@ int msdos_is_prn_path(const char *path)
 	return(0);
 }
 
-bool msdos_is_unc_path(const char *path)
+inline bool msdos_is_unc_path(const char *path)
 {
 	return(path != NULL && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/'));
 }
 
-bool msdos_is_valid_drive(int drv)
+inline bool msdos_is_valid_drive(int drv)
 {
 	return(drv >= 0 && drv < 26 && (GetLogicalDrives() & (1 << drv)) != 0);
 }
 
-bool msdos_is_removable_drive(int drv)
+inline bool msdos_is_removable_drive(int drv)
 {
 	return(MyGetDriveType(drv) == DRIVE_REMOVABLE);
 }
 
-bool msdos_is_cdrom_drive(int drv)
+inline bool msdos_is_cdrom_drive(int drv)
 {
 	return(MyGetDriveType(drv) == DRIVE_CDROM);
 }
 
-bool msdos_is_remote_drive(int drv)
+inline bool msdos_is_remote_drive(int drv)
 {
 	return(MyGetDriveType(drv) == DRIVE_REMOTE);
 }
@@ -7031,6 +7067,274 @@ bool msdos_is_existing_dir(const char *path)
 		return((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
 	}
 	return(false);
+}
+
+bool msdos_is_legal_8dot3_name(const wchar_t *name, UINT uCodePage)
+{
+	typedef BOOLEAN (NTAPI *RtlIsNameLegalDOS8Dot3Function)(PUNICODE_STRING Name, POEM_STRING OemName, PBOOLEAN NameContainsSpaces);
+	static RtlIsNameLegalDOS8Dot3Function lpfnRtlIsNameLegalDOS8Dot3 = NULL;
+	static bool initialized = false;
+	
+	if(!initialized) {
+		HMODULE hLibrary = GetModuleHandleA("ntdll.dll");
+		if(hLibrary != NULL) {
+			lpfnRtlIsNameLegalDOS8Dot3 = reinterpret_cast<RtlIsNameLegalDOS8Dot3Function>(::GetProcAddress(hLibrary, "RtlIsNameLegalDOS8Dot3"));
+		}
+		initialized = true;
+	}
+	if(lpfnRtlIsNameLegalDOS8Dot3 != NULL) {
+		BOOLEAN SpacesInName = FALSE;
+		UNICODE_STRING FileNameU;
+		BOOL used_default = FALSE;
+		char mb_buf[MAX_PATH];
+		
+		FileNameU.Buffer = const_cast<PWSTR>(name);
+		FileNameU.Length = (USHORT)(wcslen(name) * sizeof(wchar_t));
+		FileNameU.MaximumLength = FileNameU.Length + sizeof(wchar_t);
+		if(lpfnRtlIsNameLegalDOS8Dot3(&FileNameU, NULL, &SpacesInName)) {
+			if(MyWideCharToMultiByte(uCodePage, WC_NO_BEST_FIT_CHARS, name, -1, mb_buf, MAX_PATH, NULL, &used_default) > 0 && !used_default) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+int msdos_extract_oem_part(const wchar_t *src, const wchar_t *end, wchar_t *dst, int max_bytes, UINT uCodePage)
+{
+	int index = 0, bytes = 0;
+	for(const wchar_t *p = src; *p != L'\0' && p != end && bytes < max_bytes; ) {
+		int len = (IS_HIGH_SURROGATE(*p) && IS_LOW_SURROGATE(*(p + 1))) ? 2 : 1;
+		if(*p > 0x20 && *p != 0x7F && wcschr(L"+,.;=[]", *p) == NULL) {
+			BOOL used_default = FALSE;
+			char mb_buf[8];
+			int b = MyWideCharToMultiByte(uCodePage, 0, p, len, mb_buf, sizeof(mb_buf), NULL, &used_default);
+			if(b > 0 && !used_default) {
+				if(bytes + b > max_bytes) {
+					break;
+				}
+				wchar_t w_buf[4];
+				int w_len = MultiByteToWideChar(uCodePage, 0, mb_buf, b, w_buf, 4);
+				if(w_len > 0) {
+					BOOL valid = TRUE;
+					for(int i = 0; i < w_len; i++) {
+						if(w_buf[i] <= 0x20 || w_buf[i] == 0x7F || wcschr(L"+,.;=[]", w_buf[i]) != NULL) {
+							valid = FALSE;
+							break;
+						}
+					}
+					if(valid) {
+						for(int i = 0; i < w_len; i++) {
+							wchar_t wc = w_buf[i];
+							dst[index++] = (wc >= L'a' && wc <= L'z') ? (wc - L'a' + L'A') : wc;
+						}
+						bytes += b;
+					}
+				}
+			}
+		}
+		p += len;
+	}
+	dst[index] = L'\0';
+	return bytes;
+}
+
+void msdos_generate_8dot3_name(const wchar_t *long_name, wchar_t *short_name, UINT uCodePage, bool is_dir)
+{
+	UINT32 hash = 2166136261U;
+	if(is_dir) {
+		hash ^= 0x01;
+		hash *= 16777619U;
+	}
+	for(const wchar_t *p = long_name; *p != L'\0'; p++) {
+		wchar_t c = *p;
+		CharUpperBuffW(&c, 1);
+		hash ^= (UINT8)(c & 0xff);
+		hash *= 16777619U;
+		hash ^= (UINT8)((c >> 8) & 0xff);
+		hash *= 16777619U;
+	}
+	UINT16 h16 = (UINT16)((hash >> 16) ^ (hash & 0xffff));
+	
+	const wchar_t *last_dot = wcsrchr(long_name, L'.');
+	if(last_dot == long_name) {
+		last_dot = NULL;
+	}
+	wchar_t prefix[8] = { 0 }, ext[8] = { 0 };
+	int p_bytes = msdos_extract_oem_part(long_name, last_dot, prefix, 2, uCodePage);
+	int p_len = (int)wcslen(prefix);
+	while(p_bytes < 2) {
+		prefix[p_len++] = L'_';
+		p_bytes++;
+	}
+	prefix[p_len] = L'\0';
+	
+	if(last_dot != NULL) {
+		msdos_extract_oem_part(last_dot + 1, NULL, ext, 3, uCodePage);
+	}
+	if(ext[0] != L'\0') {
+		_snwprintf(short_name, 13, L"%s%04X~1.%s", prefix, h16, ext);
+	} else {
+		_snwprintf(short_name, 13, L"%s%04X~1", prefix, h16);
+	}
+	short_name[12] = L'\0';
+}
+
+bool msdos_is_generated_8dot3_name(const wchar_t *name, UINT uCodePage)
+{
+	const wchar_t *dot = wcschr(name, L'.');
+	size_t base_wlen = (dot != NULL) ? (size_t)(dot - name) : wcslen(name);
+	
+	if(dot != NULL) {
+		if(wcschr(dot + 1, L'.') != NULL) {
+			return false;
+		}
+		int ext_bytes = MyWideCharToMultiByte(uCodePage, 0, dot + 1, -1, NULL, 0, NULL, NULL) - 1;
+		if(ext_bytes <= 0 || ext_bytes > 3) {
+			return false;
+		}
+	}
+	
+	int base_bytes = MyWideCharToMultiByte(uCodePage, 0, name, (int)base_wlen, NULL, 0, NULL, NULL);
+	if(base_bytes != 8 || base_wlen < 6) {
+		return false;
+	}
+	if(name[base_wlen - 2] != L'~' || name[base_wlen - 1] != L'1') {
+		return false;
+	}
+	for(size_t i = base_wlen - 6; i < base_wlen - 2; i++) {
+		wchar_t c = name[i];
+		if(!((c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f'))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+inline void msdos_append_wide_path(wchar_t *base, size_t max_len, const wchar_t *part)
+{
+	size_t len = wcslen(base);
+	if(len == 0 || base[len - 1] == L'\\' || base[len - 1] == L'/' || (len == 2 && base[1] == L':')) {
+		my_wcscat_s(base, max_len, part);
+	} else {
+		my_wcscat_s(base, max_len, L"\\");
+		my_wcscat_s(base, max_len, part);
+	}
+}
+
+bool msdos_resolve_single_level_8dot3(const wchar_t *dir_path, const wchar_t *target_name, wchar_t *resolved_name, size_t max_len, UINT uCodePage)
+{
+	wchar_t search_path[MAX_PATH];
+	my_wcscpy_s(search_path, MAX_PATH, dir_path);
+	msdos_append_wide_path(search_path, MAX_PATH, L"*");
+	
+	WIN32_FIND_DATAW fd = {0};
+	HANDLE hFind = FindFirstFileW(search_path, &fd);
+	bool found = false;
+	
+	if(hFind != INVALID_HANDLE_VALUE) {
+		do {
+			if(fd.cAlternateFileName[0] == L'\0' && !msdos_is_legal_8dot3_name(fd.cFileName, uCodePage)) {
+				wchar_t gen_short[16];
+				bool is_dir = ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+				msdos_generate_8dot3_name(fd.cFileName, gen_short, uCodePage, is_dir);
+				if(_wcsicmp(gen_short, target_name) == 0) {
+					my_wcscpy_s(resolved_name, max_len, fd.cFileName);
+					found = true;
+					break;
+				}
+			}
+		} while(FindNextFileW(hFind, &fd));
+		FindClose(hFind);
+	}
+	return found;
+}
+
+void msdos_resolve_generated_8dot3_path(const wchar_t *src_path, wchar_t *dst_path, size_t max_len, UINT uCodePage)
+{
+	if(wcsstr(src_path, L"~1") == NULL) {
+		my_wcscpy_s(dst_path, max_len, src_path);
+		return;
+	}
+	if(wcspbrk(src_path, L"*?") == NULL && GetFileAttributesW(src_path) != INVALID_FILE_ATTRIBUTES) {
+		my_wcscpy_s(dst_path, max_len, src_path);
+		return;
+	}
+	size_t src_len = wcslen(src_path);
+	bool has_trailing_slash = (src_len > 0 && (src_path[src_len - 1] == L'\\' || src_path[src_len - 1] == L'/'));
+	wchar_t temp[MAX_PATH];
+	my_wcscpy_s(temp, MAX_PATH, src_path);
+	
+	wchar_t current[MAX_PATH] = {0};
+	wchar_t *p = temp;
+	
+	if(p[0] != L'\0' && p[1] == L':') {
+		current[0] = p[0];
+		current[1] = L':';
+		current[2] = L'\0';
+		p += 2;
+		if(*p == L'\\' || *p == L'/') {
+			my_wcscat_s(current, MAX_PATH, L"\\");
+			p++;
+		}
+	} else if((p[0] == L'\\' || p[0] == L'/') && (p[1] == L'\\' || p[1] == L'/')) {
+		my_wcscpy_s(dst_path, max_len, src_path);
+		return;
+	} else if(*p == L'\\' || *p == L'/') {
+		my_wcscpy_s(current, MAX_PATH, L"\\");
+		p++;
+	}
+	while(*p != L'\0') {
+		while(*p == L'\\' || *p == L'/') {
+			p++;
+		}
+		if(*p == L'\0') {
+			break;
+		}
+		wchar_t *next_sep = wcspbrk(p, L"\\/");
+		if(next_sep != NULL) {
+			*next_sep = L'\0';
+		}
+		wchar_t candidate[MAX_PATH];
+		my_wcscpy_s(candidate, MAX_PATH, current);
+		msdos_append_wide_path(candidate, MAX_PATH, p);
+		
+		if(msdos_is_generated_8dot3_name(p, uCodePage) && GetFileAttributesW(candidate) == INVALID_FILE_ATTRIBUTES) {
+			wchar_t resolved[MAX_PATH];
+			if(msdos_resolve_single_level_8dot3(current, p, resolved, MAX_PATH, uCodePage)) {
+				msdos_append_wide_path(current, MAX_PATH, resolved);
+			} else {
+				my_wcscpy_s(current, MAX_PATH, candidate);
+			}
+		} else {
+			my_wcscpy_s(current, MAX_PATH, candidate);
+		}
+		if(next_sep == NULL) {
+			break;
+		}
+		p = next_sep + 1;
+	}
+	if(has_trailing_slash && current[0] != L'\0' && !my_wcstr_endswith(current, L'\\') && !my_wcstr_endswith(current, L'/')) {
+		my_wcscat_s(current, MAX_PATH, L"\\");
+	}
+	my_wcscpy_s(dst_path, max_len, current);
+}
+
+inline bool msdos_need_to_resolve_path(LPCSTR lpFileName, UINT uCodePage)
+{
+#ifdef USE_ACTIVE_CP_TO_FILE_APIS
+	if(uCodePage != uCodePageOEM) {
+		return true;
+	}
+#endif
+	return (lpFileName != NULL && my_strstr(lpFileName, "~1") != NULL);
+}
+
+inline void msdos_resolve_mb_path_to_wide(LPCSTR lpFileName, LPWSTR wcResolvedPath, size_t max_len, UINT uCodePage)
+{
+	wchar_t wcTemp[MAX_PATH];
+	MultiByteToWideChar(uCodePage, 0, lpFileName, -1, wcTemp, MAX_PATH);
+	msdos_resolve_generated_8dot3_path(wcTemp, wcResolvedPath, max_len, uCodePage);
 }
 
 const char *msdos_search_command_com(const char *command_path, const char *env_path)
@@ -7651,6 +7955,7 @@ int msdos_find_file_check_attribute(int attribute, int allowed_mask, int require
 
 int msdos_find_file_has_8dot3name(WIN32_FIND_DATAA *fd)
 {
+#ifndef USE_ACTIVE_CP_TO_FILE_APIS
 	if(fd->cAlternateFileName[0]) {
 		return(1);
 	}
@@ -7674,6 +7979,7 @@ int msdos_find_file_has_8dot3name(WIN32_FIND_DATAA *fd)
 	if(my_strchr(fd->cFileName, ' ') != NULL) {
 		return(0);
 	}
+#endif
 	return(1);
 }
 
@@ -10629,6 +10935,8 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		char *slash = my_strrchr(module_path, '\\');
 		if(slash) {
 			my_strupr(slash + 1);
+		} else {
+			my_strupr(module_path);
 		}
 		MySetConsoleTitleA(module_path);
 		
@@ -10758,6 +11066,8 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 		char *slash = my_strrchr(module_path, '\\');
 		if(slash) {
 			my_strupr(slash + 1);
+		} else {
+			my_strupr(module_path);
 		}
 		MySetConsoleTitleA(module_path);
 	}
@@ -16316,7 +16626,7 @@ inline void msdos_int_21h_3bh(int lfn)
 		return;
 	}
 	DWORD attr;
-	if (((attr = MyGetFileAttributesA(path)) == INVALID_FILE_ATTRIBUTES) || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+	if(((attr = MyGetFileAttributesA(path)) == INVALID_FILE_ATTRIBUTES) || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
 		CPU_AX = 3; // must be 3 (path not found)
 		CPU_SET_C_FLAG(1);
 	} else {
@@ -16727,20 +17037,11 @@ inline void msdos_int_21h_43h(int lfn)
 		break;
 	case 0x02:
 		{
-//			DWORD compressed_size = GetCompressedFileSizeA(path, NULL), file_size = 0;
 			DWORD compressed_size = 0, file_size = 0;
 			DWORD error = 0;
-			WIN32_FILE_ATTRIBUTE_DATA tFileInfo;
-			HMODULE hLibrary = NULL;
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
-			typedef DWORD (WINAPI* GetCompressedFileSizeWFunction)(LPCWSTR, LPDWORD);
-			GetCompressedFileSizeWFunction lpfnGetCompressedFileSizeW = NULL;
-#endif
-			typedef DWORD (WINAPI* GetCompressedFileSizeAFunction)(LPCSTR, LPDWORD);
-			GetCompressedFileSizeAFunction lpfnGetCompressedFileSizeA = NULL;
-			
 			HANDLE hFile = MyCreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 			if(hFile != INVALID_HANDLE_VALUE) {
+				WIN32_FILE_ATTRIBUTE_DATA tFileInfo;
 				file_size = GetFileSize(hFile, &tFileInfo.nFileSizeHigh);
 				if(file_size == INVALID_FILE_SIZE) {
 					error = GetLastError();
@@ -16748,23 +17049,36 @@ inline void msdos_int_21h_43h(int lfn)
 				CloseHandle(hFile);
 				compressed_size = file_size; // temporary
 				
-				if(is_win2k_or_later && (hLibrary = GetModuleHandleA("Kernel32.dll")) != NULL) {
-#ifdef USE_ACTIVE_CP_TO_FILE_APIS
+				if(is_win2k_or_later) {
+					typedef DWORD (WINAPI* GetCompressedFileSizeWFunction)(LPCWSTR, LPDWORD);
+					typedef DWORD (WINAPI* GetCompressedFileSizeAFunction)(LPCSTR, LPDWORD);
+					static GetCompressedFileSizeWFunction lpfnGetCompressedFileSizeW = NULL;
+					static GetCompressedFileSizeAFunction lpfnGetCompressedFileSizeA = NULL;
+					static bool initialized = false;
+					
+					if(!initialized) {
+						HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
+						if(hLibrary != NULL) {
+							lpfnGetCompressedFileSizeW = reinterpret_cast<GetCompressedFileSizeWFunction>(::GetProcAddress(hLibrary, "GetCompressedFileSizeW"));
+							lpfnGetCompressedFileSizeA = reinterpret_cast<GetCompressedFileSizeAFunction>(::GetProcAddress(hLibrary, "GetCompressedFileSizeA"));
+						}
+						initialized = true;
+					}
 					WCHAR wcFilePath[1024];
 					UINT uCodePage = GetFileApisCP();
 					
-					if(uCodePage != uCodePageOEM) {
-						if((lpfnGetCompressedFileSizeW = reinterpret_cast<GetCompressedFileSizeWFunction>(::GetProcAddress(hLibrary, "GetCompressedFileSizeW"))) != NULL) {
-							MultiByteToWideChar(uCodePage, 0, path, -1, wcFilePath, 1024);
+					if(msdos_need_to_resolve_path(path, uCodePage)) {
+						if(lpfnGetCompressedFileSizeW != NULL) {
+							msdos_resolve_mb_path_to_wide(path, wcFilePath, 1024, uCodePage);
 							if((compressed_size = lpfnGetCompressedFileSizeW(wcFilePath, NULL)) == INVALID_FILE_SIZE) {
 								error = GetLastError();
 							}
 						}
-					} else
-#endif
-					if((lpfnGetCompressedFileSizeA = reinterpret_cast<GetCompressedFileSizeAFunction>(::GetProcAddress(hLibrary, "GetCompressedFileSizeA"))) != NULL) {
-						if((compressed_size = lpfnGetCompressedFileSizeA(path, NULL)) == INVALID_FILE_SIZE) {
-							error = GetLastError();
+					} else {
+						if(lpfnGetCompressedFileSizeA != NULL) {
+							if((compressed_size = lpfnGetCompressedFileSizeA(path, NULL)) == INVALID_FILE_SIZE) {
+								error = GetLastError();
+							}
 						}
 					}
 				}
@@ -28782,15 +29096,60 @@ void cmd_req(char func)
 		break;
 	case 0x07: // Check Binary Format
 		{
-			DWORD dwBinaryType;
-			if(!GetBinaryTypeA((const char *)(mem + CPU_DS_BASE + CPU_DX), &dwBinaryType)) {
-				CPU_AX = GetLastError();
-				CPU_SET_C_FLAG(1);
-			} else if(dwBinaryType != SCS_DOS_BINARY) {
-				CPU_AX = 0x00c1; // bad exec format
-				CPU_SET_C_FLAG(1);
+			typedef BOOL (WINAPI *GetBinaryTypeAFunction)(LPCSTR, LPDWORD);
+			static GetBinaryTypeAFunction lpfnGetBinaryTypeA = NULL;
+			static bool initialized = false;
+			
+			if(!initialized) {
+				HMODULE hLibrary = GetModuleHandleA("Kernel32.dll");
+				if(hLibrary) {
+					lpfnGetBinaryTypeA = reinterpret_cast<GetBinaryTypeAFunction>(::GetProcAddress(hLibrary, "GetBinaryTypeA"));
+				}
+				initialized = true;
+			}
+			if(lpfnGetBinaryTypeA) {
+				DWORD dwBinaryType;
+				if(!lpfnGetBinaryTypeA((const char *)(mem + CPU_DS_BASE + CPU_DX), &dwBinaryType)) {
+					CPU_AX = GetLastError();
+					CPU_SET_C_FLAG(1);
+				} else if(dwBinaryType != SCS_DOS_BINARY) {
+					CPU_AX = 0x00c1; // bad exec format
+					CPU_SET_C_FLAG(1);
+				} else {
+					CPU_SET_C_FLAG(0);
+				}
 			} else {
-				CPU_SET_C_FLAG(0);
+				// Windows NT 3.1 fallback
+				const char *path = (const char *)(mem + CPU_DS_BASE + CPU_DX);
+				if(my_access(path, 0) != 0) {
+					CPU_AX = ERROR_FILE_NOT_FOUND;
+					CPU_SET_C_FLAG(1);
+				} else if(check_file_extension(path, ".COM")) {
+					CPU_SET_C_FLAG(0);
+				} else if(check_file_extension(path, ".EXE")) {
+					bool is_dos = false;
+					FILE *fp = my_fopen(path, "rb");
+					if(fp != NULL) {
+						UINT8 hdr[0x40] = {0};
+						size_t n = fread(hdr, 1, sizeof(hdr), fp);
+						fclose(fp);
+						if(n >= 2 && *(UINT16 *)(hdr + 0x00) == IMAGE_DOS_SIGNATURE) {
+							UINT32 e_lfanew = (n >= 0x40) ? *(UINT32 *)(hdr + 0x3c) : 0;
+							if(e_lfanew == 0 || e_lfanew >= 0x400) {
+								is_dos = true;
+							}
+						}
+					}
+					if(is_dos) {
+						CPU_SET_C_FLAG(0);
+					} else {
+						CPU_AX = 0x00c1; // bad exec format
+						CPU_SET_C_FLAG(1);
+					}
+				} else {
+					CPU_AX = 0x00c1; // bad exec format
+					CPU_SET_C_FLAG(1);
+				}
 			}
 		}
 		break;
