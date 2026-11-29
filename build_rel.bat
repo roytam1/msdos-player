@@ -3,6 +3,51 @@ echo off
 rem rmdir /s /q binary
 mkdir binary
 
+setlocal
+
+if exist "%ProgramFiles(x86)%" goto is_x64
+set path="%ProgramFiles%\Microsoft Visual Studio\Common\MSDev98\Bin";%PATH%
+goto start_vc6
+
+:is_x64
+set path="%ProgramFiles(x86)%\Microsoft Visual Studio\Common\MSDev98\Bin";%PATH%
+:start_vc6
+rmdir /s /q Release
+
+msdev.com msdos.dsw /Make "msdos - Win32 Release_i86" /Rebuild
+mkdir binary\i86_vc6
+copy Release\msdos.exe binary\i86_vc6\.
+
+msdev.com msdos.dsw /Make "msdos - Win32 Release_v30" /Rebuild
+mkdir binary\v30_vc6
+copy Release\msdos.exe binary\v30_vc6\.
+
+msdev.com msdos.dsw /Make "msdos - Win32 Release_i286" /Rebuild
+mkdir binary\i286_vc6
+copy Release\msdos.exe binary\i286_vc6\.
+
+msdev.com msdos.dsw /Make "msdos - Win32 Release_i386" /Rebuild
+mkdir binary\i386_vc6
+copy Release\msdos.exe binary\i386_vc6\.
+
+msdev.com msdos.dsw /Make "msdos - Win32 Release_i486" /Rebuild
+mkdir binary\i486_vc6
+copy Release\msdos.exe binary\i486_vc6\.
+
+msdev.com msdos.dsw /Make "msdos - Win32 Release_pentium4" /Rebuild
+mkdir binary\pentium4_vc6
+copy Release\msdos.exe binary\pentium4_vc6\.
+
+msdev.com ntvdm.dsw /Make "ntvdm - Win32 Release" /Rebuild
+copy Release\ntvdm.dll binary\i386_vc6\ntvdm.exe
+copy Release\ntvdm.dll binary\i486_vc6\ntvdm.exe
+copy Release\ntvdm.dll binary\pentium4_vc6\ntvdm.exe
+
+del msdos.plg
+del ntvdm.plg
+
+endlocal
+
 chcp 65001
 
 setlocal

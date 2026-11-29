@@ -73,7 +73,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib setupapi.lib mpr.lib"
+				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib mpr.lib"
 				OutputFile="$(OutDir)\msdos.exe"
 				LinkIncremental="2"
 				SuppressStartupBanner="true"
@@ -167,7 +167,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib setupapi.lib mpr.lib"
+				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib mpr.lib"
 				OutputFile="$(OutDir)\msdos.exe"
 				LinkIncremental="2"
 				SuppressStartupBanner="true"
@@ -261,7 +261,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib setupapi.lib mpr.lib"
+				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib mpr.lib"
 				OutputFile="$(OutDir)\msdos.exe"
 				LinkIncremental="1"
 				SuppressStartupBanner="true"
@@ -359,7 +359,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib setupapi.lib mpr.lib"
+				AdditionalDependencies="odbc32.lib odbccp32.lib winmm.lib psapi.lib wsock32.lib mpr.lib"
 				OutputFile="$(OutDir)\msdos.exe"
 				LinkIncremental="1"
 				SuppressStartupBanner="true"

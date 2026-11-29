@@ -439,13 +439,13 @@ __attribute__ ((aligned(4096)))
 #define MAX_EMS_HANDLES 16
 #define MAX_EMS_PAGES 2048	/* 32MB */
 
-typedef struct {
+typedef struct ems_page_s {
 	UINT16 handle;
 	UINT16 page;
 	bool mapped;
 } ems_page_t;
 
-typedef struct {
+typedef struct ems_handle_s {
 	char name[8];
 	UINT8* buffer;
 	int pages;
@@ -469,7 +469,7 @@ void ems_unmap_page(int physical);
 
 // DMA
 
-typedef struct {
+typedef struct dma_s {
 	struct {
 		PAIR16 areg, creg, bareg, bcreg;
 		UINT8 mode;
@@ -498,7 +498,7 @@ void dma_run(int c, int ch);
 
 // PIC
 
-typedef struct {
+typedef struct pic_s {
 	UINT8 imr, isr, irr, prio;
 	UINT8 icw1, icw2, icw3, icw4;
 	UINT8 ocw3;
@@ -537,7 +537,7 @@ class CComBase;
 CComBase *printer = NULL;
 #endif
 
-typedef struct {
+typedef struct pio_s {
 	UINT8 data, stat, ctrl;
 	// code conversion
 	bool conv_mode;
@@ -567,7 +567,7 @@ void pcbios_printer_out(int c, UINT8 data);
 #define PIT_FREQ (UINT64)1193182
 #define PIT_COUNT_VALUE(n) ((pit[n].count_reg == 0) ? 0x10000 : (pit[n].mode == 3 && pit[n].count_reg == 1) ? 0x10001 : pit[n].count_reg)
 
-typedef struct {
+typedef struct pit_s {
 	INT32 count;
 	UINT16 latch;
 	UINT16 prev_latch, next_latch;
@@ -602,9 +602,12 @@ int refresh_count = 0;
 
 // SIO
 
-#define SIO_BUFFER_SIZE 1024
+#define SUPPORT_UART
+#define SUPPORT_FOSSIL
 
-typedef struct {
+#define SIO_BUFFER_SIZE 4096
+
+typedef struct sio_s {
 	int channel;
 	
 	FIFO *send_buffer;
@@ -628,9 +631,31 @@ typedef struct {
 	UINT8 irq_identify;
 	
 	UINT8 scratch;
+	
+#ifdef SUPPORT_UART
+	bool fifo_enabled;
+	int rx_trigger_level;
+#endif	
+#ifdef SUPPORT_FOSSIL
+	bool fossil;
+	UINT8 flow_ctrl;
+	UINT8 prev_flow_ctrl;
+	bool ctrl_c_check;
+	bool tx_disabled;
+#endif
+	
+	bool send_buffer_full()
+	{
+#ifdef SUPPORT_FOSSIL
+		if(!fossil) {
+			return !(send_buffer->count() < 16);
+		}
+#endif
+		return send_buffer->full();
+	}
 } sio_t;
 
-typedef struct {
+typedef struct sio_mt_s {
 	HANDLE hThread;
 	CRITICAL_SECTION csSendData;
 	CRITICAL_SECTION csRecvData;
@@ -886,14 +911,12 @@ PAIR32 dos_get_device(const char* name);
 //#define MEMORY_TOP	(SFT_TOP + SFT_SIZE)
 UINT32 MEMORY_TOP;
 #ifdef SUPPORT_GRAPHIC_SCREEN
-#define MEMORY_END	0xa0000
 #define VGA_VRAM_TOP	0xa0000
 #define VGA_VRAM_END	0xc0000
-#else
-#define MEMORY_END	0xb0000
 #endif
 #define MDA_VRAM_TOP	0xb0000
 #define TEXT_VRAM_TOP	0xb8000
+UINT32 MEMORY_END;
 #define EMS_TOP		0xc0000
 #define EMS_SIZE	0x10000
 UINT32 UMB_TOP = EMS_TOP; // EMS is disabled
@@ -901,13 +924,26 @@ UINT32 UMB_TOP = EMS_TOP; // EMS is disabled
 #define SHADOW_BUF_TOP	0xf8000
 // text VRAM size: 80x25x2 = 4000 = 0fa0h
 // fffa0h-fffefh can be used for dummy routines
-#define DUMMY_TOP	0xfffc0
+#define DUMMY_SIZE	0x40
+#define DUMMY_TOP	(0xffff0 - DUMMY_SIZE)
 //#define EMB_TOP	0x10fff0
 #define EMB_TOP		0x110000 // align to 4KB
 #define EMB_END		MAX_MEM
 
 UINT32 IRET_TOP = 0;
 //#define IRET_SIZE	0x100	// moved into common.h
+
+#ifdef SUPPORT_FOSSIL
+UINT32 FOSSIL_TOP = 0;
+// FOSSIL_TOP + 0x006	0x1954, 0x1b, 0x05
+// FOSSIL_TOP + 0x00a	call far (0x9a, xxxx:xxxx)
+// FOSSIL_TOP + 0x00f	call far (0x9a, xxxx:xxxx)
+// FOSSIL_TOP + 0x014	call far (0x9a, xxxx:xxxx)
+// FOSSIL_TOP + 0x019	call far (0x9a, xxxx:xxxx)
+// FOSSIL_TOP + 0x01e	iret (0xcf)
+// FOSSIL_TOP + 0x01f	"FOSSIL Rev.5"
+#define FOSSIL_SIZE	0x30
+#endif
 
 UINT32 ATOK_TOP = 0;
 // ATOK_TOP + 0x000	ATOK5 driver
@@ -930,6 +966,7 @@ int env_size = 0x2000;
 #define PSP_SYSTEM	0x0008
 
 #define MAX_FILES	128
+#define MAX_FILE_LOCKS	256
 #define MAX_PROCESS	16
 #define MAX_DTAINFO	128
 #define LFN_DTA_LADDR	0x10FFF0
@@ -944,7 +981,7 @@ int env_size = 0x2000;
 //#define MAP_AUX_DEVICE_TO_FILE
 
 #pragma pack(1)
-typedef struct {
+typedef struct mcb_s {
 	UINT8 mz;
 	UINT16 psp;
 	UINT16 paragraphs;
@@ -955,7 +992,7 @@ typedef struct {
 
 #ifdef SUPPORT_HMA
 #pragma pack(1)
-typedef struct {
+typedef struct hma_mcb_s {
 	UINT8 ms[2];
 	UINT16 owner;
 	UINT16 size;
@@ -965,7 +1002,7 @@ typedef struct {
 #endif
 
 #pragma pack(1)
-typedef struct {
+typedef struct param_block_s {
 	UINT16 env_seg;
 	PAIR32 cmd_line;
 	PAIR32 fcb1;
@@ -978,14 +1015,14 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct cmd_line_s {
 	UINT8 len;
 	char cmd[127];
 } cmd_line_t;
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct psp_s {
 	UINT8 exit[2];
 	UINT16 first_mcb;
 	UINT8 reserved_1;
@@ -1019,7 +1056,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct exe_header_s {
 	UINT16 mz;
 	UINT16 extra_bytes;
 	UINT16 pages;
@@ -1038,7 +1075,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct ext_fcb_s {
 	UINT8 flag;
 	UINT8 reserved[5];
 	UINT8 attribute;
@@ -1046,7 +1083,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct fcb_s {
 	UINT8 drive;
 	UINT8 file_name[8 + 3];
 	UINT16 current_block;
@@ -1064,7 +1101,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct find_fcb_s {
 	UINT8 drive;
 	UINT8 file_name[8 + 3];
 	UINT8 attribute;
@@ -1082,7 +1119,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct find_s {
 	union {
 		UINT8 reserved[21];
 		struct {
@@ -1099,7 +1136,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct find_lfn_s {
 	UINT32 attrib;
 	PAIR32 ctime_lo;
 	PAIR32 ctime_hi;
@@ -1116,7 +1153,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct drive_info_s {
 	UINT16 info_level;
 	UINT32 serial_number;
 	char volume_label[11];
@@ -1125,7 +1162,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct ext_space_info_s {
 	UINT16 size_of_structure;
 	UINT16 structure_version;
 	UINT32 sectors_per_cluster;
@@ -1141,7 +1178,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct dpb_s {
 	UINT8 drive_num;
 	UINT8 unit_num;
 	UINT16 bytes_per_sector;
@@ -1174,7 +1211,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct bpb_s {
 	UINT16 bytes_per_sector;
 	UINT8 sectors_per_cluster;
 	UINT16 reserved_sectors;
@@ -1193,7 +1230,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct cds_s {
 	char path_name[67];	// 0x00
 	UINT16 drive_attrib;	// 0x43
 	PAIR32 dpb_ptr;		// 0x45
@@ -1208,7 +1245,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct sft_s {
 	UINT16 ref_count;	// 0x00
 	UINT16 open_mode;	// 0x02
 	UINT8 attrib;		// 0x04
@@ -1238,7 +1275,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct sda_s {
 //	UINT16 int21h_5d0ah_si;		// -38
 //	UINT16 int21h_5d0ah_ds;		// -36
 	// swappable data area
@@ -1273,7 +1310,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct dos_info_s {
 	UINT8 reserved_0[4];	// -38
 	UINT16 magic_word;	// -34 from DOSBox
 	UINT8 reserved_1[30];	// -32
@@ -1314,7 +1351,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct device_s {
 	PAIR32 next_driver;
 	UINT16 attributes;
 	UINT16 strategy;
@@ -1324,7 +1361,7 @@ typedef struct {
 #pragma pack()
 
 #pragma pack(1)
-typedef struct {
+typedef struct country_info_s {
 	UINT16 date_format;
 	char currency_symbol[5];
 	char thou_sep[2];
@@ -1340,7 +1377,7 @@ typedef struct {
 } country_info_t;
 #pragma pack()
 
-typedef struct {
+typedef struct file_handler_s {
 	char path[MAX_PATH];
 	int valid;
 	int id;
@@ -1351,7 +1388,20 @@ typedef struct {
 	int sio_port; // 1-4
 	int lpt_port; // 1-3
 	HANDLE nt_handle;
+	bool file_id_checked;
+	bool has_file_id;
+	DWORD volume_serial;
+	DWORD file_index_high;
+	DWORD file_index_low;
 } file_handler_t;
+
+typedef struct file_lock_s {
+	bool used;
+	int fd;
+	UINT16 psp;
+	DWORD offset;
+	DWORD length;
+} file_lock_t;
 
 static const struct {
 	int mode;
@@ -1386,7 +1436,7 @@ typedef struct {
 	bool called_by_int2eh;
 } process_t;
 
-typedef struct {
+typedef struct dtainfo_s {
 	UINT16 psp;
 	UINT32 dta;
 	UINT8 allowable_mask;
@@ -1414,10 +1464,12 @@ UINT8 win_minor_version = 10;
 UINT16 first_mcb;
 UINT16 current_psp;
 
+PAIR32 dos_caller_regs = {0};
 int retval = 0;
 UINT16 error_code = 0;
 
 file_handler_t file_handler[MAX_FILES] = {0};
+file_lock_t file_locks[MAX_FILE_LOCKS] = {0};
 int max_files = 20;
 UINT8 file_buffer[0x100000];
 
@@ -1426,7 +1478,13 @@ dtainfo_t dtalist[MAX_DTAINFO];
 
 UINT16 malloc_strategy = 0;
 
+UINT16 sharing_retry_delay = 1;
+UINT16 sharing_retry_count = 3;
+
 char comspec_path[MAX_PATH] = "C:\\COMMAND.COM";
+
+DWORD err_table_seg[4] = {0x0001, 0x0001, 0x0001, 0x0001};
+DWORD err_table_ofs[4] = {0x0000, 0x0000, 0x0000, 0x0000};
 
 void msdos_syscall(unsigned num);
 int msdos_init(int argc, char *argv[], char *envp[], int standard_env);
@@ -1609,7 +1667,7 @@ void msdos_xms_free_emb_handle(emb_handle_t *emb_handle);
 
 #define MAX_MEM_PAGE	0x100000
 
-typedef struct {
+typedef struct vdd_module_s {
 	HMODULE hvdd;
 	FARPROC dispatch;
 	PFNVDD_UCREATE ucr_Handler;
@@ -1620,7 +1678,7 @@ typedef struct {
 
 static vdd_module_t vdd_modules[5] = {0};
 
-typedef struct {
+typedef struct vdd_mem_s {
 	HANDLE hvdd;
 	BYTE *mem;
 	PVDD_MEMORY_HANDLER handler;
@@ -1628,7 +1686,7 @@ typedef struct {
 
 static vdd_mem_t *vdd_mem = NULL;
 
-typedef struct {
+typedef struct vdd_io_s {
 	HANDLE hvdd;
 	VDD_IO_HANDLERS io_funcs;
 	WORD io_range_len;
@@ -1657,14 +1715,14 @@ void vdd_restore_intel_register();
 
 // from ReactOS/subsystem/mvdm/dos/dem.c
 #pragma pack(2)
-typedef struct {
+typedef struct bop_next_cmd_s {
 	WORD	EnvBlockSeg;
 	WORD	EnvBlockLen;
 	WORD	CurDrive;
 	WORD	NumDrives;
 	WORD	CmdLineSeg;
 	WORD	CmdLineOff;
-	WORD	Unknown0;
+	WORD	CmdLineLen;
 	WORD	ExitCode;
 	WORD	Unknown1;
 	DWORD	Unknown2;
@@ -1679,7 +1737,12 @@ typedef struct {
 #pragma pack()
 
 void bop_req(UINT8 *opcode);
-void cmd_req(char fnc);
+void dem_req(UINT8 func);
+#ifdef SUPPORT_XMS
+void xms_req(UINT8 func);
+#endif
+void cmd_req(UINT8 func);
+void misc_req(UINT8 func);
 
 /* ----------------------------------------------------------------------------
 	tables
